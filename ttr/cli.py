@@ -5,6 +5,7 @@ import os
 import sys
 from collections import Counter
 
+from .prng import generate_sequence
 from .replay import Replay, load_ttr, summary
 from .simulator import FrameState, ReplaySimulator, simulate
 
@@ -128,9 +129,79 @@ def placements(path: str) -> int:
     return 0
 
 
+def play_seed(args: argparse.Namespace) -> int:
+    from .agent.cost import HandlingProfile
+    from .agent.sprint import SprintSession
+
+    handling = HandlingProfile(
+        arr=args.arr,
+        das=args.das,
+        dcd=args.dcd,
+        sdf=args.sdf,
+        keypress_frames=args.keypress_frames,
+    )
+    queue = generate_sequence(args.seed, args.queue_len)
+    session = SprintSession(
+        queue,
+        well_col=args.well_col,
+        mode=args.agent_mode,
+        beam_depth=args.beam_depth,
+        beam_width=args.beam_width,
+        allow_hold=not args.no_hold,
+        handling=handling,
+    )
+    result = session.run(max_pieces=args.max_pieces, astar_budget=args.astar_budget)
+    hold = "off" if args.no_hold else "on"
+    print(
+        f"Seed {args.seed}  mode={args.agent_mode}  hold={hold}  "
+        f"depth={args.beam_depth}  width={args.beam_width}  "
+        f"ARR={handling.arr:g} DAS={handling.das:g} DCD={handling.dcd} SDF={handling.sdf}"
+    )
+    print(
+        f"Completed {int(result.completed)}  lines={result.lines_cleared}  "
+        f"pieces={result.pieces_placed}  kappa={result.total_kappa}  "
+        f"frames={result.total_frames}"
+    )
+    print("idx,piece,rot,row,col,clear,total_lines,hold,kappa,frames,inputs")
+    for index, record in enumerate(result.records, start=1):
+        inputs = " ".join(record.inputs)
+        print(
+            f"{index:03d},{record.piece},{record.final_rot},{record.final_row},"
+            f"{record.final_col},{record.lines_cleared},{record.total_lines},"
+            f"{int(record.used_hold)},{record.kappa},{record.frames},{inputs}"
+        )
+    return 0 if result.records else 1
+
+
+def interactive_seed_play(args: argparse.Namespace) -> int:
+    from .agent.cost import HandlingProfile
+    from .tui import run_seed_tui
+
+    handling = HandlingProfile(
+        arr=args.arr,
+        das=args.das,
+        dcd=args.dcd,
+        sdf=args.sdf,
+        keypress_frames=args.keypress_frames,
+    )
+    return run_seed_tui(
+        args.seed,
+        rows=max(1, min(args.rows, 40)),
+        queue_len=args.queue_len,
+        max_pieces=args.max_pieces,
+        well_col=args.well_col,
+        agent_mode=args.agent_mode,
+        beam_depth=args.beam_depth,
+        beam_width=args.beam_width,
+        astar_budget=args.astar_budget,
+        allow_hold=not args.no_hold,
+        handling=handling,
+    )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="TETR.IO .ttr replay inspector")
-    parser.add_argument("file", help="Path to a .ttr replay file")
+    parser.add_argument("file", nargs="?", help="Path to a .ttr replay file")
     parser.add_argument(
         "--verify",
         action="store_true",
@@ -155,13 +226,107 @@ def parse_args() -> argparse.Namespace:
         "--rows",
         type=int,
         default=40,
-        help="board rows to render in the terminal viewer; default shows the full buffer",
+        help="board rows to render in --play and --seed viewer modes; default shows the full buffer",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="generate a TETR.IO queue from this seed and open the agent frame viewer",
+    )
+    parser.add_argument(
+        "--agent-mode",
+        choices=("any", "quad"),
+        default="any",
+        help="seed-play agent policy; default allows any line-clear size",
+    )
+    parser.add_argument(
+        "--beam-depth",
+        type=int,
+        default=1,
+        help="beam-search lookahead depth for seed play",
+    )
+    parser.add_argument(
+        "--beam-width",
+        type=int,
+        default=40,
+        help="beam-search width for seed play",
+    )
+    parser.add_argument(
+        "--astar-budget",
+        type=int,
+        default=2000,
+        help="A* expansion budget when --agent-mode quad is used",
+    )
+    parser.add_argument(
+        "--max-pieces",
+        type=int,
+        default=260,
+        help="maximum pieces to place during seed play",
+    )
+    parser.add_argument(
+        "--queue-len",
+        type=int,
+        default=360,
+        help="number of generated queue pieces available to the agent",
+    )
+    parser.add_argument(
+        "--well-col",
+        type=int,
+        default=9,
+        help="well column for quad-stack seed play",
+    )
+    parser.add_argument(
+        "--no-hold",
+        action="store_true",
+        help="disable hold during seed play",
+    )
+    parser.add_argument(
+        "--arr",
+        type=float,
+        default=0,
+        help="bot ARR handling for seed play; default 0",
+    )
+    parser.add_argument(
+        "--das",
+        type=float,
+        default=4.6,
+        help="bot DAS handling for seed play; default 4.6",
+    )
+    parser.add_argument(
+        "--dcd",
+        type=int,
+        default=0,
+        help="bot DCD handling for seed play; default 0",
+    )
+    parser.add_argument(
+        "--sdf",
+        type=int,
+        default=41,
+        help="bot SDF handling for seed play; default 41",
+    )
+    parser.add_argument(
+        "--keypress-frames",
+        type=int,
+        default=1,
+        help="frames charged for tap inputs in seed play; default 1",
+    )
+    parser.add_argument(
+        "--seed-placements",
+        action="store_true",
+        help="with --seed, print placements instead of opening the frame viewer",
     )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    if args.seed is not None:
+        if args.seed_placements:
+            return play_seed(args)
+        return interactive_seed_play(args)
+    if args.file is None:
+        print("error: provide a replay file or --seed SEED", file=sys.stderr)
+        return 2
     if args.verify:
         return verify(args.file)
     if args.placements:
@@ -169,7 +334,7 @@ def main() -> int:
     if args.tui:
         from .tui import run_tui
 
-        return run_tui(args.file, max(1, min(args.rows, 40)))
+        return run_tui(args.file)
     if args.play:
         return interactive_replay(args.file, max(1, min(args.rows, 40)))
     return verify(args.file)

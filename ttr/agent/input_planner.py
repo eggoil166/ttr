@@ -206,7 +206,12 @@ def legal_locks(
     return sorted(best.values(), key=lambda lock: (lock.kappa, lock.frames, lock.final_state))
 
 
-def board_cache_key(board: Board, allow_hold: bool, include_soft_drop: bool) -> tuple:
+def board_cache_key(
+    board: Board,
+    allow_hold: bool,
+    include_soft_drop: bool,
+    handling: HandlingProfile,
+) -> tuple:
     current = None
     if board.current is not None:
         current = (
@@ -225,6 +230,7 @@ def board_cache_key(board: Board, allow_hold: bool, include_soft_drop: bool) -> 
         board.pieces_placed,
         allow_hold,
         include_soft_drop,
+        handling,
     )
 
 
@@ -238,14 +244,7 @@ def cached_legal_locks(
     handling: HandlingProfile = DEFAULT_HANDLING,
     include_soft_drop: bool = False,
 ) -> list[LegalLock]:
-    if handling != DEFAULT_HANDLING:
-        return legal_locks(
-            board,
-            allow_hold=allow_hold,
-            handling=handling,
-            include_soft_drop=include_soft_drop,
-        )
-    key = board_cache_key(board, allow_hold, include_soft_drop)
+    key = board_cache_key(board, allow_hold, include_soft_drop, handling)
     locks = _LEGAL_LOCKS_CACHE.get(key)
     if locks is None:
         locks = legal_locks(

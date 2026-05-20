@@ -4,15 +4,17 @@ from dataclasses import dataclass
 
 from rich.text import Text
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Static
 
-from .board import BOARD_COLS, BOARD_ROWS, Board
+from .board import BOARD_COLS, BOARD_ROWS, VISIBLE_ROW, Board
 from .replay import KeyEvent, Replay, load_ttr, summary
 from .simulator import FrameState, ReplayTimeline
 from .agent.input_planner import LegalLock, cached_legal_locks
-from .agent.search import beam_search_40l_any
 from .agent.placer import cells_for
+from .agent.cost import WESTL_HANDLING, HandlingProfile
+from .agent.seed_play import SeedPlayConfig, build_seed_frames
+from .agent.sprint import PLAYER_PREVIEW_PIECES, choose_agent_lock, visible_player_board
 
 
 KEY_LABELS = {
@@ -43,6 +45,21 @@ EMPTY_GLYPH = ".."
 ACTIVE_STYLE = "bold #f4f7fb"
 OPTIMAL_STYLE = "bold #e7ff5a"
 EMPTY_STYLE = "#303846"
+ROW_LABEL_STYLE = "#6f7a8a"
+TUI_SPAWN_BUFFER_ROWS = 3
+
+
+def rows_with_spawn_buffer(rows: int) -> int:
+    clamped_rows = max(1, min(rows, BOARD_ROWS))
+    visible_playfield_rows = BOARD_ROWS - VISIBLE_ROW
+    if clamped_rows < visible_playfield_rows:
+        return clamped_rows
+    return min(BOARD_ROWS, max(clamped_rows, visible_playfield_rows + TUI_SPAWN_BUFFER_ROWS))
+
+
+def board_window_start(rows: int) -> int:
+    rows = max(1, min(rows, BOARD_ROWS))
+    return max(0, BOARD_ROWS - rows)
 
 
 @dataclass(frozen=True)
@@ -65,7 +82,7 @@ def _board_cache_key(board: Board) -> tuple:
         current,
         board.hold,
         board.hold_used,
-        tuple(board._queue[:16]),
+        tuple(board._queue[:PLAYER_PREVIEW_PIECES]),
         board.lines_cleared,
         board.pieces_placed,
     )
@@ -84,11 +101,11 @@ def choose_optimal_lock(board: Board) -> OptimalHint:
         return OptimalHint(None)
 
     try:
-        lock = beam_search_40l_any(board, depth=2, width=80)
+        lock = choose_agent_lock(board, beam_depth=2, beam_width=80)
         if lock is not None:
             return OptimalHint(lock)
 
-        locks = cached_legal_locks(board)
+        locks = cached_legal_locks(visible_player_board(board))
         if not locks:
             return OptimalHint(None, "no legal locks")
         locks.sort(key=lambda item: (-item.lines_cleared, item.kappa, item.frames, item.final_state))
@@ -122,7 +139,9 @@ def format_recent_inputs(events: tuple[KeyEvent, ...]) -> str:
 
 
 def render_board_with_optimal(board: Board, optimal: LegalLock | None, rows: int = 20) -> Text:
-    start = max(0, BOARD_ROWS - rows)
+    rows = max(1, min(rows, BOARD_ROWS))
+    start = board_window_start(rows)
+    end = min(BOARD_ROWS, start + rows)
     active_cells = set(board.current.cells()) if board.current is not None else set()
     optimal_cells = set()
     if optimal is not None:
@@ -133,11 +152,13 @@ def render_board_with_optimal(board: Board, optimal: LegalLock | None, rows: int
                 optimal.final_row,
                 optimal.final_col,
             )
-            if start <= cell[0] < BOARD_ROWS
+            if start <= cell[0] < end
         }
 
     output = Text()
-    for row_index, row in enumerate(range(start, BOARD_ROWS)):
+    visible_rows = range(start, end)
+    for row_index, row in enumerate(visible_rows):
+        output.append(f"{row:>2} ", style=ROW_LABEL_STYLE)
         for col in range(BOARD_COLS):
             cell = (row, col)
             if cell in active_cells and board.current is not None:
@@ -148,7 +169,7 @@ def render_board_with_optimal(board: Board, optimal: LegalLock | None, rows: int
                 output.append(OPTIMAL_GLYPH, style=OPTIMAL_STYLE)
             else:
                 output.append(EMPTY_GLYPH, style=EMPTY_STYLE)
-        if row_index != rows - 1:
+        if row_index != len(visible_rows) - 1:
             output.append("\n")
 
     return output
@@ -189,6 +210,27 @@ def format_status_panel(
         f"Seed     {replay.seed}",
         f"Hold     {state.board.hold or '-'}",
         f"Current  {current}",
+        f"Rows     {visible_rows}/{requested_rows}",
+    ))
+
+
+def format_seed_status_panel(
+    config: SeedPlayConfig,
+    state: FrameState,
+    current: str,
+    visible_rows: int,
+    requested_rows: int,
+) -> str:
+    hold = "on" if config.allow_hold else "off"
+    next_pieces = "".join(state.board._queue[:PLAYER_PREVIEW_PIECES]) or "-"
+    return "\n".join((
+        f"Seed     {config.seed}",
+        f"Mode     {config.agent_mode}",
+        f"Handling ARR={config.handling.arr:g} DAS={config.handling.das:g}",
+        f"Hold     {hold} / {state.board.hold or '-'}",
+        f"Current  {current}",
+        f"Next     {next_pieces}",
+        f"Preview  {PLAYER_PREVIEW_PIECES}",
         f"Rows     {visible_rows}/{requested_rows}",
     ))
 
@@ -238,11 +280,12 @@ class ReplayTui(App[None]):
     }
 
     #board-pane {
-        width: 24;
+        width: 30;
         padding: 0;
         border: round #3fb950;
         background: #0f141b;
-        overflow: hidden;
+        overflow-y: auto;
+        overflow-x: hidden;
     }
 
     #side-pane {
@@ -294,6 +337,7 @@ class ReplayTui(App[None]):
 
     #board {
         color: #e9edf5;
+        width: auto;
     }
 
     #footer {
@@ -310,6 +354,8 @@ class ReplayTui(App[None]):
         ("left", "previous_frame", "Previous frame"),
         ("down", "next_lock", "Next lock"),
         ("up", "previous_lock", "Previous lock"),
+        ("pagedown", "scroll_board_down", "Field down"),
+        ("pageup", "scroll_board_up", "Field up"),
         ("home", "start", "Start"),
         ("end", "end", "End"),
     ]
@@ -317,7 +363,7 @@ class ReplayTui(App[None]):
     def __init__(self, path: str, rows: int = 20) -> None:
         super().__init__()
         self.path = path
-        self.requested_rows = max(1, min(rows, BOARD_ROWS))
+        self.requested_rows = rows_with_spawn_buffer(rows)
         self.replay = load_ttr(path)
         self.timeline = ReplayTimeline(self.replay)
         self._optimal_cache: dict[tuple, OptimalHint] = {}
@@ -326,7 +372,7 @@ class ReplayTui(App[None]):
         with Vertical(id="root"):
             yield Static("", id="header")
             with Horizontal(id="body"):
-                with Vertical(id="board-pane"):
+                with VerticalScroll(id="board-pane"):
                     yield Static("", id="board")
                 with Vertical(id="side-pane"):
                     with Horizontal(id="top-panels"):
@@ -336,12 +382,12 @@ class ReplayTui(App[None]):
                         yield Static("", id="inputs")
                         yield Static("", id="optimal")
             yield Static(
-                "Left/Right frame  Up/Down lock  Home/End jump  Q quit",
+                "Left/Right frame  Up/Down lock  PgUp/PgDn field  Home/End jump  Q quit",
                 id="footer",
             )
 
     def on_mount(self) -> None:
-        self.query_one("#board-pane", Vertical).border_title = "Field"
+        self.query_one("#board-pane", VerticalScroll).border_title = "Field"
         self.query_one("#status", Static).border_title = "Replay"
         self.query_one("#legend", Static).border_title = "Blocks"
         self.query_one("#inputs", Static).border_title = "Recent Inputs"
@@ -366,6 +412,12 @@ class ReplayTui(App[None]):
     def action_previous_lock(self) -> None:
         self.timeline.previous_lock()
         self._refresh()
+
+    def action_scroll_board_down(self) -> None:
+        self.query_one("#board-pane", VerticalScroll).scroll_page_down(animate=False)
+
+    def action_scroll_board_up(self) -> None:
+        self.query_one("#board-pane", VerticalScroll).scroll_page_up(animate=False)
 
     def action_start(self) -> None:
         self.timeline.start()
@@ -406,15 +458,186 @@ class ReplayTui(App[None]):
         self.query_one("#board", Static).update(render_board_with_optimal(state.board, hint.lock, rows))
         self.query_one("#inputs", Static).update(format_recent_inputs(recent))
         self.query_one("#optimal", Static).update(format_optimal_panel(hint))
+        self.call_after_refresh(self._scroll_board_to_bottom)
+
+    def _scroll_board_to_bottom(self) -> None:
+        self.query_one("#board-pane", VerticalScroll).scroll_end(animate=False, force=True)
 
     def _visible_rows(self) -> int:
-        # Header/footer consume two rows and the board renderer appends a floor
-        # line. Keeping the board inside this budget preserves the old
-        # no-scroll inspector feel even when the CLI default asks for 40 rows.
-        available = max(4, self.size.height - 6)
-        return max(1, min(self.requested_rows, BOARD_ROWS, available))
+        return max(1, min(self.requested_rows, BOARD_ROWS))
+
+
+class SeedTimeline:
+    def __init__(self, config: SeedPlayConfig) -> None:
+        self.config = config
+        self.states = build_seed_frames(config)
+        self.index = 0
+        self.lock_frames = self._find_lock_frames()
+
+    def _find_lock_frames(self) -> list[int]:
+        lock_frames: list[int] = []
+        previous = self.states[0].board.pieces_placed if self.states else 0
+        for state in self.states[1:]:
+            placed = state.board.pieces_placed
+            if placed != previous:
+                lock_frames.append(state.frame)
+            previous = placed
+        return lock_frames
+
+    @property
+    def current(self) -> FrameState:
+        return self.states[self.index]
+
+    @property
+    def total_frames(self) -> int:
+        return self.states[-1].frame if self.states else 0
+
+    def seek(self, frame: int) -> FrameState:
+        if not self.states:
+            raise ValueError("seed play has no frames")
+        bounded = max(0, min(frame, len(self.states) - 1))
+        self.index = bounded
+        return self.current
+
+    def next_frame(self) -> FrameState:
+        return self.seek(self.current.frame + 1)
+
+    def previous_frame(self) -> FrameState:
+        return self.seek(self.current.frame - 1)
+
+    def start(self) -> FrameState:
+        return self.seek(0)
+
+    def end(self) -> FrameState:
+        return self.seek(len(self.states) - 1)
+
+    def next_lock(self) -> FrameState:
+        current_frame = self.current.frame
+        for frame in self.lock_frames:
+            if frame > current_frame:
+                return self.seek(frame)
+        return self.end()
+
+    def previous_lock(self) -> FrameState:
+        current_frame = self.current.frame
+        for frame in reversed(self.lock_frames):
+            if frame < current_frame:
+                return self.seek(frame)
+        return self.start()
+
+    def recent_events(self, limit: int = 10) -> tuple[KeyEvent, ...]:
+        recent: list[KeyEvent] = []
+        for state in self.states[: self.index + 1]:
+            recent.extend(state.events)
+        recent.sort(key=lambda event: (event.frame, event.subframe))
+        return tuple(reversed(recent[-limit:]))
+
+
+class SeedTui(ReplayTui):
+    def __init__(self, config: SeedPlayConfig, rows: int = 20) -> None:
+        App.__init__(self)
+        self.path = f"seed:{config.seed}"
+        self.config = config
+        self.requested_rows = rows_with_spawn_buffer(rows)
+        self.timeline = SeedTimeline(config)
+        self._optimal_cache: dict[tuple, OptimalHint] = {}
+
+    def on_mount(self) -> None:
+        self.query_one("#board-pane", VerticalScroll).border_title = "Field"
+        self.query_one("#status", Static).border_title = "Seed"
+        self.query_one("#legend", Static).border_title = "Blocks"
+        self.query_one("#inputs", Static).border_title = "Recent Inputs"
+        self.query_one("#optimal", Static).border_title = "Optimal Next Lock"
+        self._refresh()
+
+    def _optimal_hint(self, state: FrameState) -> OptimalHint:
+        key = (
+            _board_cache_key(state.board),
+            self.config.agent_mode,
+            self.config.beam_depth,
+            self.config.beam_width,
+            self.config.well_col,
+            self.config.astar_budget,
+            self.config.allow_hold,
+            self.config.handling,
+        )
+        hint = self._optimal_cache.get(key)
+        if hint is None:
+            try:
+                lock = choose_agent_lock(
+                    state.board,
+                    well_col=self.config.well_col,
+                    mode=self.config.agent_mode,
+                    beam_depth=self.config.beam_depth,
+                    beam_width=self.config.beam_width,
+                    allow_hold=self.config.allow_hold,
+                    astar_budget=self.config.astar_budget,
+                    handling=self.config.handling,
+                )
+                hint = OptimalHint(lock)
+            except Exception as exc:  # pragma: no cover - defensive UI boundary
+                hint = OptimalHint(None, str(exc))
+            self._optimal_cache[key] = hint
+        return hint
+
+    def _refresh(self) -> None:
+        state = self.timeline.current
+        hint = self._optimal_hint(state)
+        recent = self.timeline.recent_events(10)
+
+        current = "-"
+        if state.board.current is not None:
+            piece = state.board.current
+            current = f"{piece.piece} r={piece.rot} row={piece.row} col={piece.col}"
+
+        rows = self._visible_rows()
+
+        self.query_one("#header", Static).update(
+            f"seed {self.config.seed}  agent {self.config.agent_mode}  "
+            f"frame {state.frame}/{self.timeline.total_frames}  "
+            f"pieces {state.board.pieces_placed}/{self.config.max_pieces}  "
+            f"lines {state.board.lines_cleared}/40"
+        )
+        self.query_one("#status", Static).update(
+            format_seed_status_panel(self.config, state, current, rows, self.requested_rows)
+        )
+        self.query_one("#legend", Static).update(format_legend_panel())
+        self.query_one("#board", Static).update(render_board_with_optimal(state.board, hint.lock, rows))
+        self.query_one("#inputs", Static).update(format_recent_inputs(recent))
+        self.query_one("#optimal", Static).update(format_optimal_panel(hint))
+        self.call_after_refresh(self._scroll_board_to_bottom)
 
 
 def run_tui(path: str, rows: int = 20) -> int:
     ReplayTui(path, rows).run()
+    return 0
+
+
+def run_seed_tui(
+    seed: int,
+    *,
+    rows: int = 20,
+    queue_len: int = 360,
+    max_pieces: int = 260,
+    well_col: int = 9,
+    agent_mode: str = "any",
+    beam_depth: int = 1,
+    beam_width: int = 40,
+    astar_budget: int = 2000,
+    allow_hold: bool = True,
+    handling: HandlingProfile = WESTL_HANDLING,
+) -> int:
+    config = SeedPlayConfig(
+        seed=seed,
+        queue_len=queue_len,
+        max_pieces=max_pieces,
+        well_col=well_col,
+        agent_mode=agent_mode,
+        beam_depth=beam_depth,
+        beam_width=beam_width,
+        astar_budget=astar_budget,
+        allow_hold=allow_hold,
+        handling=handling,
+    )
+    SeedTui(config, rows).run()
     return 0

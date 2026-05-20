@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from ttr.board import Board
 
-from .cost import board_grid_signature
+from .cost import DEFAULT_HANDLING, HandlingProfile, board_grid_signature
 from .heuristic import (
     DEFAULT_WEIGHTS,
     HeuristicWeights,
@@ -70,6 +70,7 @@ def astar_40l_quad(
     return_path: bool = False,
     weights: HeuristicWeights = DEFAULT_WEIGHTS,
     allow_hold: bool = True,
+    handling: HandlingProfile = DEFAULT_HANDLING,
 ) -> LegalLock | tuple[LegalLock, ...] | None:
     """A* over legal locks with the quad-only constraint.
 
@@ -97,7 +98,7 @@ def astar_40l_quad(
         if state.first_lock is not None:
             best_frontier = state
 
-        for lock in cached_legal_locks(state.board, allow_hold=allow_hold):
+        for lock in cached_legal_locks(state.board, allow_hold=allow_hold, handling=handling):
             if not _valid_quad_stack_lock(lock, well_col):
                 continue
             if lock.lines_cleared == 0 and lock.board.lines_cleared >= 40:
@@ -119,7 +120,7 @@ def astar_40l_quad(
     if best_frontier.first_lock is None:
         locks = [
             lock
-            for lock in cached_legal_locks(board, allow_hold=allow_hold)
+            for lock in cached_legal_locks(board, allow_hold=allow_hold, handling=handling)
             if _valid_quad_stack_lock(lock, well_col)
         ]
         if not locks:
@@ -143,13 +144,14 @@ def beam_search_baseline(
     width: int = 100,
     weights: HeuristicWeights = DEFAULT_WEIGHTS,
     allow_hold: bool = True,
+    handling: HandlingProfile = DEFAULT_HANDLING,
 ) -> LegalLock | None:
     """Fast non-optimal receding-horizon baseline over `LegalLock` records."""
     beam: list[tuple[Board, int, LegalLock | None]] = [(board, 0, None)]
     for _ in range(depth):
         candidates: list[tuple[float, Board, int, LegalLock]] = []
         for b, cost, first in beam:
-            for lock in cached_legal_locks(b, allow_hold=allow_hold):
+            for lock in cached_legal_locks(b, allow_hold=allow_hold, handling=handling):
                 if not _valid_quad_stack_lock(lock, well_col):
                     continue
                 first_lock = first or lock
@@ -173,6 +175,7 @@ def beam_search_40l_any(
     depth: int = 2,
     width: int = 80,
     allow_hold: bool = True,
+    handling: HandlingProfile = DEFAULT_HANDLING,
 ) -> LegalLock | None:
     """Completion-first 40L policy that allows any line-clear size.
 
@@ -184,7 +187,7 @@ def beam_search_40l_any(
     for _ in range(depth):
         candidates: list[tuple[float, Board, int, int, int, LegalLock]] = []
         for b, pieces, kappa, frames, first in beam:
-            for lock in cached_legal_locks(b, allow_hold=allow_hold):
+            for lock in cached_legal_locks(b, allow_hold=allow_hold, handling=handling):
                 if lock.lines_cleared < 0:
                     continue
                 first_lock = first or lock

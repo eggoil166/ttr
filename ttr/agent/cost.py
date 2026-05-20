@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import ceil
 from typing import Iterable
 
 from ttr.board import Board, PieceState
@@ -16,14 +17,15 @@ class HandlingProfile:
     is added to the input graph.
     """
 
-    arr: int = 0
-    das: int = 10
+    arr: float = 0
+    das: float = 10
     dcd: int = 0
     sdf: int = 41
     keypress_frames: int = 1
 
 
 DEFAULT_HANDLING = HandlingProfile()
+WESTL_HANDLING = HandlingProfile(arr=0, das=4.6, dcd=0, sdf=41, keypress_frames=1)
 
 
 def keypress_cost(inputs: Iterable[str]) -> int:
@@ -57,9 +59,9 @@ def frame_cost(inputs: Iterable[str], handling: HandlingProfile = DEFAULT_HANDLI
             if run == 1:
                 total += handling.keypress_frames
             elif handling.arr == 0:
-                total += handling.das
+                total += max(1, ceil(handling.das))
             else:
-                total += handling.das + handling.arr * (run - 1)
+                total += max(1, ceil(handling.das + handling.arr * (run - 1)))
             index += run
         else:
             total += handling.keypress_frames

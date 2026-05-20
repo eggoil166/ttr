@@ -60,7 +60,9 @@ python main.py --help
 | `--placements` | Print every reconstructed piece lock: index, piece, rotation, row, column, and lines cleared. |
 | `--play` | Open a keypress-per-frame terminal viewer. Press any key to advance, `q` to quit. |
 | `--tui` | Open the Textual TUI: colored board, recent-input log, and optimal next-lock panel. |
-| `--rows N` | Number of board rows to render (default 40, capped at 40). |
+| `--rows N` | Number of board rows to render in `--play` mode (default 40, capped at 40). |
+| `--seed N` | Generate a queue from seed `N` and open the agent frame viewer. |
+| `--seed-placements` | With `--seed`, print the selected lock sequence instead of opening the viewer. |
 
 ### Examples
 
@@ -68,7 +70,9 @@ python main.py --help
 python main.py data/0266e1db49f5.ttr --verify
 python main.py data/b08e3ee0e89b.ttr --placements
 python main.py data/0266e1db49f5.ttr --play --rows 20
-python main.py data/0266e1db49f5.ttr --tui --rows 20
+python main.py data/0266e1db49f5.ttr --tui
+python main.py --seed 550069346 --max-pieces 260
+python main.py --seed 550069346 --max-pieces 260 --seed-placements
 ```
 
 ### TUI key bindings
@@ -77,6 +81,7 @@ python main.py data/0266e1db49f5.ttr --tui --rows 20
 |-----|--------|
 | `→` / `←` | Next / previous frame |
 | `↓` / `↑` | Next / previous piece lock |
+| `PgUp` / `PgDn` | Scroll the field |
 | `Home` / `End` | Jump to start / end |
 | `q` | Quit |
 
@@ -161,3 +166,20 @@ the TUI uses `depth=2, width=80` for interactive latency.
 reported per trial: `completed`, `lines`, `pieces`, `kappa`, `frames`, `quads`.
 Summary metrics add `completed_avg_pieces`, `completed_avg_kappa`, and
 `completed_avg_frames` over completed runs only.
+
+### Seed play
+
+`python main.py --seed N` runs the sprint agent directly from a generated TETR.IO
+7-bag queue and opens the same Textual-style viewer used by replay mode: colored
+field, recent inputs, status, legend, and optimal next-lock panel. Use the same
+navigation keys as replay TUI. Add `--seed-placements` to print one CSV-style
+move row per lock instead.
+
+By default this uses the same receding-horizon any-clear policy as the agent
+smoke tests (`--agent-mode any --beam-depth 1 --beam-width 40`). Seed play uses
+bot handling settings when scoring lock paths and building the frame timeline;
+the defaults match the WestL replay's fast 60 FPS handling (`--arr 0 --das 4.6
+--dcd 0 --sdf 41`). The board has the standard single hold slot and agent
+decisions are constrained to the current piece plus the next five preview
+pieces. The hidden generated queue is still kept by the simulator and revealed
+only as pieces are placed.

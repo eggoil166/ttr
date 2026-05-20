@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import unittest
+from argparse import Namespace
+from contextlib import redirect_stdout
+from io import StringIO
 
+from ttr.cli import play_seed
 from ttr.agent import astar_40l_quad, legal_locks
 from ttr.agent.cost import HandlingProfile, frame_cost, keypress_cost, replay_inputs
 from ttr.agent.experiment import VariantSummary
 from ttr.agent.heuristic import quad_ready_rows
-from ttr.agent.sprint import SprintSession
+from ttr.agent.sprint import SprintSession, choose_agent_lock
+from ttr.agent.seed_play import SeedPlayConfig, build_seed_frames
 from ttr.board import Board
 from ttr.prng import generate_sequence
 from ttr.replay import load_ttr
@@ -66,6 +71,89 @@ class AgentPackageTests(unittest.TestCase):
         self.assertTrue(result.completed)
         self.assertGreaterEqual(result.lines_cleared, 40)
         self.assertLessEqual(result.pieces_placed, 120)
+
+    def test_agent_choice_ignores_queue_beyond_five_preview_pieces(self) -> None:
+        first_six = ["T", "I", "O", "S", "Z", "J"]
+        board_a = Board(first_six + ["L", "L", "L", "L", "L", "L"])
+        board_b = Board(first_six + ["O", "O", "O", "O", "O", "O"])
+
+        lock_a = choose_agent_lock(board_a, beam_depth=5, beam_width=40)
+        lock_b = choose_agent_lock(board_b, beam_depth=5, beam_width=40)
+
+        self.assertIsNotNone(lock_a)
+        self.assertIsNotNone(lock_b)
+        assert lock_a is not None and lock_b is not None
+        self.assertEqual(lock_a.input_sequence, lock_b.input_sequence)
+        self.assertEqual(lock_a.final_state, lock_b.final_state)
+
+    def test_sprint_session_keeps_hidden_queue_after_limited_preview_decision(self) -> None:
+        session = SprintSession(generate_sequence(12345, 40), mode="any")
+        result = session.run(max_pieces=1)
+
+        self.assertEqual(result.pieces_placed, 1)
+        self.assertGreater(len(session.board._queue), 5)
+
+    def test_seed_play_cli_prints_agent_moves(self) -> None:
+        args = Namespace(
+            seed=12345,
+            queue_len=80,
+            well_col=9,
+            agent_mode="any",
+            beam_depth=1,
+            beam_width=10,
+            no_hold=False,
+            max_pieces=3,
+            astar_budget=1,
+            arr=0,
+            das=4.6,
+            dcd=0,
+            sdf=41,
+            keypress_frames=1,
+        )
+        output = StringIO()
+
+        with redirect_stdout(output):
+            code = play_seed(args)
+
+        text = output.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("Seed 12345", text)
+        self.assertIn("idx,piece,rot,row,col,clear,total_lines,hold,kappa,frames,inputs", text)
+        self.assertEqual(len([line for line in text.splitlines() if line[:3].isdigit()]), 3)
+
+    def test_seed_frame_builder_simulates_agent_inputs(self) -> None:
+        config = SeedPlayConfig(
+            seed=12345,
+            queue_len=80,
+            well_col=9,
+            agent_mode="any",
+            beam_depth=1,
+            beam_width=10,
+            allow_hold=True,
+            max_pieces=3,
+            astar_budget=1,
+        )
+
+        frames = build_seed_frames(config)
+
+        self.assertGreater(len(frames), 3)
+        self.assertEqual(frames[0].frame, 0)
+        self.assertEqual(frames[-1].frame, 8)
+        self.assertEqual(frames[-1].board.pieces_placed, 3)
+        self.assertTrue(any(event.key == "hardDrop" for frame in frames for event in frame.events))
+
+    def test_seed_frame_builder_uses_configured_handling(self) -> None:
+        fast = SeedPlayConfig(seed=12345, queue_len=80, max_pieces=3, beam_width=10)
+        slow = SeedPlayConfig(
+            seed=12345,
+            queue_len=80,
+            max_pieces=3,
+            beam_width=10,
+            handling=HandlingProfile(arr=0, das=10, sdf=41),
+        )
+
+        self.assertEqual(build_seed_frames(fast)[-1].frame, 8)
+        self.assertEqual(build_seed_frames(slow)[-1].frame, 13)
 
     def test_world_record_replay_metadata_loads(self) -> None:
         replay = load_ttr("data/0266e1db49f5.ttr")
