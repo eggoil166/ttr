@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import unittest
+from importlib import import_module
 from argparse import Namespace
 from contextlib import redirect_stdout
 from io import StringIO
 
 from ttr.cli import play_seed
 from ttr.agent import astar_40l_quad, legal_locks
+from ttr.agent.blitz import BlitzScoreState, SpinKind, score_board_locks, score_lock
 from ttr.agent.cost import HandlingProfile, frame_cost, keypress_cost, replay_inputs
 from ttr.agent.experiment import VariantSummary
 from ttr.agent.heuristic import quad_ready_rows
+from ttr.agent.forty_l import SprintSession as FortyLineSprintSession
 from ttr.agent.sprint import SprintSession, choose_agent_lock
 from ttr.agent.seed_play import SeedPlayConfig, build_seed_frames
 from ttr.board import Board
 from ttr.prng import generate_sequence
 from ttr.replay import load_ttr
+from ttr.simulator import simulate
 
 
 def _ready_quad_board() -> Board:
@@ -26,6 +30,60 @@ def _ready_quad_board() -> Board:
 
 
 class AgentPackageTests(unittest.TestCase):
+    def test_agent_mode_subpackages_expose_expected_entry_points(self) -> None:
+        forty_l = import_module("ttr.agent.40l")
+
+        self.assertIs(forty_l.SprintSession, SprintSession)
+        self.assertIs(FortyLineSprintSession, SprintSession)
+        self.assertIs(forty_l.astar_40l_quad, astar_40l_quad)
+
+        state, scored = score_lock(
+            BlitzScoreState(),
+            lines_cleared=2,
+            spin_kind=SpinKind.FULL,
+            hard_drop_cells=3,
+        )
+
+        self.assertEqual(scored.total, 1206)
+        self.assertEqual(state.score, 1206)
+
+    def test_blitz_scoring_tracks_combo_b2b_all_clear_and_levels(self) -> None:
+        state = BlitzScoreState()
+
+        state, single = score_lock(state, lines_cleared=1, hard_drop_cells=20)
+        self.assertEqual(single.total, 140)
+        self.assertEqual(state.combo, 0)
+        self.assertFalse(state.b2b)
+
+        state, quad = score_lock(state, lines_cleared=4, all_clear=True)
+        self.assertEqual(quad.base_action, 1600)
+        self.assertEqual(quad.combo_bonus, 100)
+        self.assertEqual(quad.all_clear_bonus, 7000)
+        self.assertTrue(state.b2b)
+        self.assertEqual(state.level, 2)
+
+        state, tspin = score_lock(state, lines_cleared=2, spin_kind=SpinKind.FULL)
+        self.assertEqual(tspin.level, 2)
+        self.assertEqual(tspin.base_action, 2400)
+        self.assertEqual(tspin.b2b_bonus, 1200)
+        self.assertEqual(tspin.combo_bonus, 200)
+        self.assertTrue(state.b2b)
+
+    def test_blitz_drop_points_survive_hold_reset(self) -> None:
+        board = Board(["T", "I", "O", "S"])
+
+        soft_drop_cells = board.sonic_drop()
+        self.assertGreater(soft_drop_cells, 0)
+        self.assertTrue(board.do_hold())
+        board.hard_drop()
+
+        metadata_drop_points = sum(
+            meta.hard_drop_cells * 2 + meta.soft_drop_cells
+            for meta in board.lock_metadata
+        )
+        self.assertGreater(board.drop_score_points, metadata_drop_points)
+        self.assertEqual(score_board_locks(board).score, board.drop_score_points)
+
     def test_legal_locks_include_replayable_hard_drop_results(self) -> None:
         board = Board(["T", "I", "O", "S"])
         locks = legal_locks(board)
@@ -37,6 +95,9 @@ class AgentPackageTests(unittest.TestCase):
             (first.piece, first.final_rot, first.final_row, first.final_col),
         )
         self.assertEqual(replayed.lines_cleared, first.board.lines_cleared)
+        self.assertEqual(len(replayed.lock_metadata), 1)
+        self.assertEqual(replayed.lock_metadata[-1].piece, first.piece)
+        self.assertGreaterEqual(replayed.lock_metadata[-1].hard_drop_cells, 0)
 
     def test_legal_locks_can_use_hold_when_available(self) -> None:
         board = Board(["T", "I", "O", "S"])
@@ -156,7 +217,7 @@ class AgentPackageTests(unittest.TestCase):
         self.assertEqual(build_seed_frames(slow)[-1].frame, 13)
 
     def test_world_record_replay_metadata_loads(self) -> None:
-        replay = load_ttr("data/0266e1db49f5.ttr")
+        replay = load_ttr("data/40l/0266e1db49f5.ttr")
         self.assertEqual(replay.replay_id, "0266e1db49f5")
         self.assertEqual(replay.pieces_placed, 101)
         self.assertEqual(replay.lines_cleared, 40)
@@ -168,6 +229,26 @@ class AgentPackageTests(unittest.TestCase):
         self.assertTrue(replay.pro)
         self.assertTrue(replay.stride)
         self.assertTrue(replay.no_szo)
+
+    def test_blitz_world_record_replay_metadata_loads(self) -> None:
+        replay = load_ttr("data/blitz/039969f5713e.ttr")
+        self.assertEqual(replay.replay_id, "039969f5713e")
+        self.assertEqual(replay.gamemode, "blitz")
+        self.assertEqual(replay.score, 2417435)
+        self.assertEqual(replay.level, 15)
+        self.assertEqual(replay.pieces_placed, 593)
+        self.assertEqual(replay.lines_cleared, 235)
+        self.assertEqual(replay.clear_stats["allclear"], 49)
+
+    def test_blitz_replay_scores_match_recorded_results(self) -> None:
+        for path in ("data/blitz/147181b846d6.ttr", "data/blitz/039969f5713e.ttr"):
+            with self.subTest(path=path):
+                replay = load_ttr(path)
+                board = simulate(replay)
+
+                self.assertEqual(board.pieces_placed, replay.pieces_placed)
+                self.assertEqual(board.lines_cleared, replay.lines_cleared)
+                self.assertEqual(score_board_locks(board).score, replay.score)
 
     def test_horizontal_runs_are_compressed_for_keypress_cost(self) -> None:
         inputs = ("moveRight", "moveRight", "moveRight", "rotateCW", "hardDrop")

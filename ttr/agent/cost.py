@@ -77,7 +77,9 @@ def clone_board(board: Board) -> Board:
     clone.hold_used = board.hold_used
     clone.pieces_placed = board.pieces_placed
     clone.lines_cleared = board.lines_cleared
+    clone.drop_score_points = board.drop_score_points
     clone.lock_history = list(board.lock_history)
+    clone.lock_metadata = list(board.lock_metadata)
     clone.current = (
         None
         if board.current is None
@@ -89,6 +91,12 @@ def clone_board(board: Board) -> Board:
         )
     )
     clone._overlap_exempt = set(board._overlap_exempt)
+    clone._last_successful_action = board._last_successful_action
+    clone._current_soft_drop_cells = board._current_soft_drop_cells
+    clone._current_hard_drop_cells = board._current_hard_drop_cells
+    clone._last_rotation_delta = board._last_rotation_delta
+    clone._last_rotation_kick_index = board._last_rotation_kick_index
+    clone._last_rotation_kick = board._last_rotation_kick
     return clone
 
 

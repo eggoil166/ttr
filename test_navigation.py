@@ -7,8 +7,8 @@ from ttr.replay import load_ttr
 from ttr.simulator import ReplayTimeline, simulate
 
 
-SAMPLE = Path("data") / "b08e3ee0e89b.ttr"
-WORLD_RECORD = Path("data") / "0266e1db49f5.ttr"
+SAMPLE = Path("data") / "40l" / "b08e3ee0e89b.ttr"
+WORLD_RECORD = Path("data") / "40l" / "0266e1db49f5.ttr"
 
 
 def board_signature(board):

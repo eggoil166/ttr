@@ -26,6 +26,7 @@ class KeyEvent:
     subframe: float
     type: Literal["keydown", "keyup"]
     key: str
+    hoisted: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,20 @@ class Replay:
     pro: bool
     stride: bool
     no_szo: bool
+    score: int = 0
+    level: int = 1
+    level_lines: int = 0
+    level_lines_needed: int = 0
+    combo: int = 0
+    topcombo: int = 0
+    btb: int = 0
+    topbtb: int = 0
+    tspins: int = 0
+    levels: bool = False
+    levelspeed: float = 0.0
+    levelgbase: float = 0.0
+    levelgspeed: float = 0.007
+    gravity_may20g: bool = True
 
 
 def load_ttr(path: str | Path) -> Replay:
@@ -91,6 +106,7 @@ def load_ttr(path: str | Path) -> Replay:
                 subframe=event_data["subframe"],
                 type=event_type,
                 key=event_data["key"],
+                hoisted=event_data.get("hoisted", False),
             ))
         elif event_type == "garbage":
             event_data = event["data"]
@@ -122,6 +138,20 @@ def load_ttr(path: str | Path) -> Replay:
         pro=opts.get("pro", False),
         stride=opts.get("stride", False),
         no_szo=opts.get("no_szo", False),
+        score=stats.get("score", 0),
+        level=stats.get("level", 1),
+        level_lines=stats.get("level_lines", 0),
+        level_lines_needed=stats.get("level_lines_needed", 0),
+        combo=stats.get("combo", 0),
+        topcombo=stats.get("topcombo", 0),
+        btb=stats.get("btb", 0),
+        topbtb=stats.get("topbtb", 0),
+        tspins=stats.get("tspins", 0),
+        levels=opts.get("levels", False),
+        levelspeed=opts.get("levelspeed", 0.0),
+        levelgbase=opts.get("levelgbase", 0.0),
+        levelgspeed=opts.get("levelgspeed", 0.007),
+        gravity_may20g=opts.get("gravitymay20g", True),
     )
 
 
@@ -132,6 +162,7 @@ def summary(replay: Replay) -> str:
         f"Player:  {replay.username} @ {replay.timestamp}",
         f"Frames:  {replay.total_frames} ({replay.final_time_ms / 1000:.2f}s)",
         f"Result:  {replay.pieces_placed} pieces, {replay.lines_cleared} lines",
+        f"Score:   {replay.score}  Level {replay.level}",
         f"Inputs:  {replay.inputs} keypresses",
         f"Seed:    {replay.seed}",
         f"Handling ARR={h.arr} DAS={h.das} DCD={h.dcd} SDF={h.sdf} "

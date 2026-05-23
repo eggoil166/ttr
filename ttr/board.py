@@ -8,6 +8,7 @@ cells land at rows 19-20 (one row above or at the top of the visible area).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Optional
 
 # ---------------------------------------------------------------------------
@@ -129,6 +130,28 @@ class PieceState:
                 for dr, dc in CELLS[self.piece][self.rot]]
 
 
+class SpinKind(Enum):
+    NONE = "none"
+    FULL = "full"
+    MINI = "mini"
+
+
+@dataclass(frozen=True)
+class LockMetadata:
+    piece: str
+    rot: int
+    row: int
+    col: int
+    lines_cleared: int
+    hard_drop_cells: int
+    soft_drop_cells: int
+    all_clear: bool
+    spin_kind: SpinKind
+    last_rotation_delta: int | None
+    last_rotation_kick_index: int | None
+    last_rotation_kick: tuple[int, int] | None
+
+
 class Board:
     """Full tetr.io board state.
 
@@ -145,9 +168,17 @@ class Board:
         self.hold_used = False
         self.pieces_placed = 0
         self.lines_cleared = 0
+        self.drop_score_points = 0
         self.lock_history: list[tuple[str, int, int, int, int]] = []
+        self.lock_metadata: list[LockMetadata] = []
         self.current: Optional[PieceState] = None
         self._overlap_exempt: set[tuple[int, int]] = set()
+        self._last_successful_action: str | None = None
+        self._current_soft_drop_cells = 0
+        self._current_hard_drop_cells = 0
+        self._last_rotation_delta: int | None = None
+        self._last_rotation_kick_index: int | None = None
+        self._last_rotation_kick: tuple[int, int] | None = None
         self._spawn()
 
     # ------------------------------------------------------------------
@@ -170,6 +201,12 @@ class Board:
         self.current = ps
         self._overlap_exempt = set()
         self.hold_used = False
+        self._last_successful_action = None
+        self._current_soft_drop_cells = 0
+        self._current_hard_drop_cells = 0
+        self._last_rotation_delta = None
+        self._last_rotation_kick_index = None
+        self._last_rotation_kick = None
         return True
 
     def _valid(self, ps: PieceState) -> bool:
@@ -197,6 +234,7 @@ class Board:
         """Lock current piece onto the grid.  Returns lines cleared."""
         assert self.current is not None
         locked = self.current
+        spin_kind = self._classify_spin(locked)
         for r, c in self.current.cells():
             if 0 <= r < BOARD_ROWS:
                 self.grid[r][c] = self.current.piece
@@ -204,6 +242,21 @@ class Board:
         cleared = self._clear_lines()
         self.lines_cleared += cleared
         self.lock_history.append((locked.piece, locked.rot, locked.row, locked.col, cleared))
+        all_clear = all(not cell for row in self.grid for cell in row)
+        self.lock_metadata.append(LockMetadata(
+            piece=locked.piece,
+            rot=locked.rot,
+            row=locked.row,
+            col=locked.col,
+            lines_cleared=cleared,
+            hard_drop_cells=self._current_hard_drop_cells,
+            soft_drop_cells=self._current_soft_drop_cells,
+            all_clear=all_clear,
+            spin_kind=spin_kind,
+            last_rotation_delta=self._last_rotation_delta,
+            last_rotation_kick_index=self._last_rotation_kick_index,
+            last_rotation_kick=self._last_rotation_kick,
+        ))
         return cleared
 
     def _clear_lines(self) -> int:
@@ -212,6 +265,47 @@ class Board:
             del self.grid[r]
             self.grid.insert(0, ['' for _ in range(BOARD_COLS)])
         return len(full)
+
+    def _corner_occupied(self, row: int, col: int) -> bool:
+        if col < 0 or col >= BOARD_COLS or row >= BOARD_ROWS:
+            return True
+        if row < 0:
+            return False
+        return bool(self.grid[row][col])
+
+    def _classify_spin(self, ps: PieceState) -> SpinKind:
+        if ps.piece != 'T' or self._last_successful_action != 'rotate':
+            return SpinKind.NONE
+
+        center_row = ps.row
+        center_col = ps.col
+        corners = (
+            (center_row - 1, center_col - 1),
+            (center_row - 1, center_col + 1),
+            (center_row + 1, center_col - 1),
+            (center_row + 1, center_col + 1),
+        )
+        occupied = sum(1 for row, col in corners if self._corner_occupied(row, col))
+        if occupied < 3:
+            return SpinKind.NONE
+
+        front_corners_by_rot = {
+            0: ((center_row - 1, center_col - 1), (center_row - 1, center_col + 1)),
+            1: ((center_row - 1, center_col + 1), (center_row + 1, center_col + 1)),
+            2: ((center_row + 1, center_col - 1), (center_row + 1, center_col + 1)),
+            3: ((center_row - 1, center_col - 1), (center_row + 1, center_col - 1)),
+        }
+        front_occupied = sum(
+            1 for row, col in front_corners_by_rot[ps.rot]
+            if self._corner_occupied(row, col)
+        )
+        if front_occupied == 2:
+            return SpinKind.FULL
+        if self._last_rotation_delta == 2:
+            return SpinKind.FULL
+        if self._last_rotation_kick_index is not None and self._last_rotation_kick_index >= 4:
+            return SpinKind.FULL
+        return SpinKind.MINI
 
     # ------------------------------------------------------------------
     # Key actions — each returns True if the action succeeded
@@ -224,6 +318,7 @@ class Board:
         if self._valid(test):
             self.current = test
             self._overlap_exempt &= set(test.cells())
+            self._last_successful_action = 'move'
             return True
         return False
 
@@ -234,6 +329,7 @@ class Board:
         if self._valid(test):
             self.current = test
             self._overlap_exempt &= set(test.cells())
+            self._last_successful_action = 'move'
             return True
         return False
 
@@ -243,11 +339,15 @@ class Board:
         ps = self.current
         new_rot = (ps.rot + delta) % 4
         kicks = _get_kicks(ps.piece, ps.rot, new_rot)
-        for dr, dc in kicks:
+        for kick_index, (dr, dc) in enumerate(kicks):
             test = PieceState(ps.piece, new_rot, ps.row + dr, ps.col + dc)
             if self._valid(test):
                 self.current = test
                 self._overlap_exempt &= set(test.cells())
+                self._last_successful_action = 'rotate'
+                self._last_rotation_delta = delta
+                self._last_rotation_kick_index = kick_index
+                self._last_rotation_kick = (dr, dc)
                 return True
         return False
 
@@ -262,7 +362,7 @@ class Board:
             return 1
         return 0
 
-    def sonic_drop(self) -> int:
+    def sonic_drop(self, sd_cell_adjust: int = 0) -> int:
         """Snap piece to the ghost row without locking. Returns rows dropped."""
         assert self.current is not None
         target = self._drop_row(self.current)
@@ -271,11 +371,39 @@ class Board:
             self.current = PieceState(self.current.piece, self.current.rot,
                                       target, self.current.col)
             self._overlap_exempt &= set(self.current.cells())
+            scored = max(0, dropped - sd_cell_adjust)
+            self._current_soft_drop_cells += scored
+            self.drop_score_points += scored
+            self._last_successful_action = 'softDrop'
+        return dropped
+
+    def gravity_drop(self, max_cells: int | None = None) -> int:
+        """Drop due to gravity without awarding drop points or changing spin state."""
+        assert self.current is not None
+        if max_cells is None:
+            target = self._drop_row(self.current)
+            dropped = target - self.current.row
+            if dropped:
+                self.current = PieceState(self.current.piece, self.current.rot,
+                                          target, self.current.col)
+                self._overlap_exempt &= set(self.current.cells())
+            return dropped
+
+        dropped = 0
+        for _ in range(max(0, max_cells)):
+            if not self.step_down():
+                break
+            dropped += 1
         return dropped
 
     def soft_drop(self) -> int:
         """Drop piece down one row. Returns rows dropped."""
-        return self.step_down()
+        dropped = self.step_down()
+        if dropped:
+            self._current_soft_drop_cells += dropped
+            self.drop_score_points += dropped
+            self._last_successful_action = 'softDrop'
+        return dropped
 
     def grounded(self) -> bool:
         """Return True if the current piece cannot fall farther."""
@@ -301,14 +429,18 @@ class Board:
             return -1
         return lines
 
-    def hard_drop(self, spawn: bool = True) -> int:
+    def hard_drop(self, spawn: bool = True, hd_cell_adjust: int = 0) -> int:
         """Snap to floor, lock, clear lines, spawn next.
         Returns lines cleared.  Returns -1 on topout."""
         assert self.current is not None
         target = self._drop_row(self.current)
+        dropped = target - self.current.row
         self.current = PieceState(self.current.piece, self.current.rot,
                                   target, self.current.col)
         self._overlap_exempt &= set(self.current.cells())
+        scored = max(0, dropped - hd_cell_adjust)
+        self._current_hard_drop_cells += scored
+        self.drop_score_points += scored * 2
         return self.lock_current(spawn=spawn)
 
     def do_hold(self) -> bool:
@@ -327,6 +459,12 @@ class Board:
                                       row=SPAWN_ROW, col=SPAWN_COL)
             if not self._valid(self.current):
                 return False
+            self._last_successful_action = None
+            self._current_soft_drop_cells = 0
+            self._current_hard_drop_cells = 0
+            self._last_rotation_delta = None
+            self._last_rotation_kick_index = None
+            self._last_rotation_kick = None
         self.hold_used = True
         return True
 

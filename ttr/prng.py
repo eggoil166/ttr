@@ -39,9 +39,15 @@ def shuffle_bag(rng: SeededRNG) -> list[str]:
     return bag
 
 
-def generate_sequence(seed: int, n_pieces: int = 300) -> list[str]:
+def generate_sequence(seed: int, n_pieces: int = 300, *, no_szo: bool = False) -> list[str]:
     rng = SeededRNG(seed)
     pieces: list[str] = []
-    while len(pieces) < n_pieces:
+    while len(pieces) < n_pieces + 6:
         pieces.extend(shuffle_bag(rng))
+    if no_szo:
+        first_bag_len = min(7, len(pieces))
+        for _ in range(first_bag_len):
+            if pieces[0] not in "SZO":
+                break
+            pieces.insert(first_bag_len - 1, pieces.pop(0))
     return pieces[:n_pieces]
