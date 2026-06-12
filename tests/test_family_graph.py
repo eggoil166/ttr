@@ -1,7 +1,7 @@
 import unittest
 
 from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
-from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board, closed_set, graph_to_json, graph_from_json
+from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board, closed_set, graph_to_json, graph_from_json, compute_edges, EdgeBudget
 
 
 class DataModelTests(unittest.TestCase):
@@ -101,6 +101,27 @@ class SerializationTests(unittest.TestCase):
         }
         restored = graph_from_json(graph_to_json(edges))
         self.assertEqual(restored, edges)
+
+
+class ComputeEdgesTests(unittest.TestCase):
+    def test_osilz_seed_yields_well_formed_edges(self):
+        current, hold, preview, bag_index = _parse_blitz_rust_boundary("T,-,OSILZ,1")
+        board = _board_from_blitz_rust_boundary(current, hold, preview, bag_index)
+        node = fine_node_from_board(board)
+        budget = EdgeBudget(top_k=1, unseen_length=4, max_exact_tails=210,
+                            max_states=20_000, branch_limit=8, candidate_limit=20)
+        edges = compute_edges(node, budget=budget)
+        self.assertGreaterEqual(len(edges), 1)
+        edge = edges[0]
+        self.assertEqual(edge.source, (None, 1))
+        self.assertEqual(edge.tested, 210)
+        self.assertTrue(edge.exact)
+        self.assertGreater(edge.coverage, 0.0)
+        self.assertLessEqual(edge.coverage, 1.0)
+        covered = round(edge.coverage * edge.tested)
+        self.assertEqual(sum(c for _b, c in edge.landing), covered)
+        for (h, p), _c in edge.landing:
+            self.assertIn(p, range(7))
 
 
 if __name__ == "__main__":

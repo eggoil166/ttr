@@ -6,10 +6,15 @@ its closed recurrent set. See docs/superpowers/specs/2026-06-11-blitz-family-gra
 from __future__ import annotations
 
 import json
+import random
+from collections import Counter
 from dataclasses import dataclass
 
 from ttr.board import Board
 
+from ..cost import DEFAULT_HANDLING, clone_board, replay_inputs
+from .coverage import boundary_tails, enumerate_openers, screen_opener, SCREEN_BUDGET
+from .rust_core import solve_rust_pc_chain_escalating, _bottom_region_mask
 from .visibility import visible_blitz_state
 
 # A coarse loop state: (hold piece or None, bag phase 0..6).
@@ -124,6 +129,109 @@ def graph_to_json(edges: dict[CoarseNode, list[Edge]]) -> str:
                 }
             )
     return json.dumps({"edges": rows}, indent=2)
+
+
+@dataclass(frozen=True)
+class EdgeBudget:
+    top_k: int = 3
+    unseen_length: int = 4
+    max_exact_tails: int = 400
+    max_states: int = 40_000
+    branch_limit: int = 12
+    candidate_limit: int = 64
+    base_max_lines: int = 4
+    base_max_locks: int = 10
+    escalate_max_lines: int = 6
+    escalate_max_locks: int = 15
+    rng_seed: int = 1234
+
+
+def _board_from_fine(node: FineNode) -> Board:
+    queue = [node.current, *node.preview]
+    board = Board(queue)
+    board.hold = node.hold
+    board.pieces_dealt = node.phase
+    return board
+
+
+def _one_pc_landing(board: Board, opener, tail: str, budget: EdgeBudget) -> CoarseNode | None:
+    """Commit the opener on (board+tail), complete one PC with height escalation,
+    and return the landing coarse node, or None if no PC completes."""
+    full = clone_board(board)
+    full._queue = list(board._queue) + list(tail)
+    post = replay_inputs(full, opener.inputs, handling=DEFAULT_HANDLING)
+    root_mask = _bottom_region_mask(post, budget.base_max_lines)
+    if root_mask is None:
+        return None
+    result = solve_rust_pc_chain_escalating(
+        post,
+        max_pcs=1,
+        max_total_locks=(budget.escalate_max_locks + 5),
+        preview_pieces=16,
+        base_max_lines=budget.base_max_lines,
+        base_max_locks=budget.base_max_locks,
+        escalate_max_lines=budget.escalate_max_lines,
+        escalate_max_locks=budget.escalate_max_locks,
+        candidate_limit=budget.candidate_limit,
+        branch_limit=budget.branch_limit,
+        max_states=budget.max_states,
+        signatures="any",
+        root_initial_mask=root_mask,
+    )
+    if result.all_clears < 1:
+        return None
+    return coarse_of_board(result.final_board)
+
+
+def compute_edges(node: FineNode, *, budget: EdgeBudget = EdgeBudget()) -> list[Edge]:
+    """Top-k committed-first-move edges out of a fine node, with belief coverage
+    and landing sets measured over the node's consistent hidden tails."""
+    board = _board_from_fine(node)
+    all_tails = boundary_tails(board, unseen_length=budget.unseen_length)
+    if not all_tails:
+        return []
+    exact = len(all_tails) <= budget.max_exact_tails
+    if exact:
+        tails = list(all_tails)
+    else:
+        rng = random.Random(budget.rng_seed)
+        tails = rng.sample(list(all_tails), budget.max_exact_tails)
+
+    openers = enumerate_openers(board, region_lines=budget.base_max_lines)
+    sample = tails[: min(len(tails), 40)]
+    screened = sorted(
+        openers,
+        key=lambda op: -screen_opener(
+            board, op, sample, region_lines=budget.base_max_lines, budget=SCREEN_BUDGET
+        ),
+    )
+    chosen = screened[: budget.top_k]
+
+    edges: list[Edge] = []
+    for opener in chosen:
+        landing: Counter[CoarseNode] = Counter()
+        fails: list[str] = []
+        for tail in tails:
+            target = _one_pc_landing(board, opener, tail, budget)
+            if target is None:
+                fails.append(tail)
+            else:
+                landing[target] += 1
+        tested = len(tails)
+        covered = tested - len(fails)
+        edges.append(
+            Edge(
+                source=node.coarse,
+                opener=opener.key,
+                coverage=covered / tested if tested else 0.0,
+                tested=tested,
+                exact=exact,
+                landing=tuple(sorted(landing.items())),
+                fail_tails=tuple(sorted(fails)),
+            )
+        )
+    edges.sort(key=lambda e: -e.coverage)
+    return edges
 
 
 def graph_from_json(text: str) -> dict[CoarseNode, list[Edge]]:
