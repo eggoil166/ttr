@@ -1,7 +1,7 @@
 import unittest
 
 from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
-from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board, closed_set
+from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board, closed_set, graph_to_json, graph_from_json
 
 
 class DataModelTests(unittest.TestCase):
@@ -88,6 +88,19 @@ class ProjectionTests(unittest.TestCase):
         current, hold, preview, bag_index = _parse_blitz_rust_boundary("T,-,OSILZ,1")
         board = _board_from_blitz_rust_boundary(current, hold, preview, bag_index)
         self.assertEqual(coarse_of_board(board), (None, 1))
+
+
+class SerializationTests(unittest.TestCase):
+    def test_round_trip_preserves_edges(self):
+        a, b = (None, 1), ("T", 4)
+        edges = {
+            a: [Edge(source=a, opener=("O", 0, 0, True), coverage=0.98, tested=210,
+                     exact=True, landing=((b, 207),), fail_tails=("JSZ", "JZS"))],
+            b: [Edge(source=b, opener=("T", 0, 6, False), coverage=1.0, tested=60,
+                     exact=False, landing=((a, 40), (b, 20)), fail_tails=())],
+        }
+        restored = graph_from_json(graph_to_json(edges))
+        self.assertEqual(restored, edges)
 
 
 if __name__ == "__main__":

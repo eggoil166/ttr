@@ -5,6 +5,7 @@ its closed recurrent set. See docs/superpowers/specs/2026-06-11-blitz-family-gra
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 from ttr.board import Board
@@ -105,3 +106,39 @@ def closed_set(
                 survivors.discard(node)
                 changed = True
     return survivors
+
+
+def graph_to_json(edges: dict[CoarseNode, list[Edge]]) -> str:
+    rows = []
+    for node in edges:
+        for edge in edges[node]:
+            rows.append(
+                {
+                    "source": [edge.source[0], edge.source[1]],
+                    "opener": list(edge.opener),
+                    "coverage": edge.coverage,
+                    "tested": edge.tested,
+                    "exact": edge.exact,
+                    "landing": [[b[0], b[1], c] for b, c in edge.landing],
+                    "fail_tails": list(edge.fail_tails),
+                }
+            )
+    return json.dumps({"edges": rows}, indent=2)
+
+
+def graph_from_json(text: str) -> dict[CoarseNode, list[Edge]]:
+    obj = json.loads(text)
+    edges: dict[CoarseNode, list[Edge]] = {}
+    for row in obj["edges"]:
+        source: CoarseNode = (row["source"][0], int(row["source"][1]))
+        edge = Edge(
+            source=source,
+            opener=(row["opener"][0], int(row["opener"][1]), int(row["opener"][2]), bool(row["opener"][3])),
+            coverage=float(row["coverage"]),
+            tested=int(row["tested"]),
+            exact=bool(row["exact"]),
+            landing=tuple(((l[0], int(l[1])), int(l[2])) for l in row["landing"]),
+            fail_tails=tuple(row["fail_tails"]),
+        )
+        edges.setdefault(source, []).append(edge)
+    return edges
