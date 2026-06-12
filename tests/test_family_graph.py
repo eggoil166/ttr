@@ -106,18 +106,22 @@ class SerializationTests(unittest.TestCase):
 
 class ComputeEdgesTests(unittest.TestCase):
     def test_osilz_seed_yields_well_formed_edges(self):
+        # Tails must be long enough (unseen_length=12) that the PC leaves pieces
+        # behind; with too-short tails the final held piece is stranded and the
+        # replay fails (coverage collapses to ~0). The tail space is huge at this
+        # length so it is sampled (exact=False).
         current, hold, preview, bag_index = _parse_blitz_rust_boundary("T,-,OSILZ,1")
         board = _board_from_blitz_rust_boundary(current, hold, preview, bag_index)
         node = fine_node_from_board(board)
-        budget = EdgeBudget(top_k=1, unseen_length=4, max_exact_tails=210,
+        budget = EdgeBudget(top_k=1, unseen_length=12, tail_samples=15,
                             max_states=20_000, branch_limit=8, candidate_limit=20)
         edges = compute_edges(node, budget=budget)
         self.assertGreaterEqual(len(edges), 1)
         edge = edges[0]
         self.assertEqual(edge.source, (None, 1))
-        self.assertEqual(edge.tested, 210)
-        self.assertTrue(edge.exact)
-        self.assertGreater(edge.coverage, 0.0)
+        self.assertEqual(edge.tested, 15)
+        self.assertFalse(edge.exact)  # 12-long tail space >> 15 samples
+        self.assertGreater(edge.coverage, 0.0)  # replay now succeeds
         self.assertLessEqual(edge.coverage, 1.0)
         covered = round(edge.coverage * edge.tested)
         self.assertEqual(sum(c for _b, c in edge.landing), covered)

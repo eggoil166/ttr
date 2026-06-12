@@ -6,16 +6,19 @@ its closed recurrent set. See docs/superpowers/specs/2026-06-11-blitz-family-gra
 from __future__ import annotations
 
 import json
-import random
 from collections import Counter
 from dataclasses import dataclass
 
 from ttr.board import Board
 
 from ..cost import DEFAULT_HANDLING, clone_board, replay_inputs
-from .coverage import boundary_tails, enumerate_openers, screen_opener, SCREEN_BUDGET
+from .coverage import enumerate_openers, screen_opener, SCREEN_BUDGET
 from .rust_core import solve_rust_pc_chain_escalating, _bottom_region_mask
-from .visibility import visible_blitz_state
+from .visibility import (
+    possible_unseen_sequence_count,
+    sampled_possible_unseen_sequences,
+    visible_blitz_state,
+)
 
 # A coarse loop state: (hold piece or None, bag phase 0..6).
 CoarseNode = tuple[str | None, int]
@@ -134,8 +137,13 @@ def graph_to_json(edges: dict[CoarseNode, list[Edge]]) -> str:
 @dataclass(frozen=True)
 class EdgeBudget:
     top_k: int = 3
-    unseen_length: int = 4
-    max_exact_tails: int = 400
+    # Tails must be long enough to leave pieces AFTER the PC: a PC that consumes
+    # every available piece strands its final held piece (no current to swap it
+    # out), so the concrete replay fails even though the abstract solver plan is
+    # valid. Length 12 leaves a full landing preview after a 4-line PC. The tail
+    # space is astronomically large at this length, so we always sample it.
+    unseen_length: int = 12
+    tail_samples: int = 80
     max_states: int = 40_000
     branch_limit: int = 12
     candidate_limit: int = 64
@@ -143,7 +151,6 @@ class EdgeBudget:
     base_max_locks: int = 10
     escalate_max_lines: int = 6
     escalate_max_locks: int = 15
-    rng_seed: int = 1234
     screen_sample: int = 12
 
 
@@ -188,15 +195,15 @@ def _compute_edges_with_boards(
     """Like compute_edges, but also returns one representative landing FineNode per
     distinct landing coarse node (captured during the same solves, no re-solve)."""
     board = _board_from_fine(node)
-    all_tails = boundary_tails(board, unseen_length=budget.unseen_length)
-    if not all_tails:
+    state = visible_blitz_state(board, preview_pieces=5)
+    total = possible_unseen_sequence_count(state, budget.unseen_length)
+    if total <= 0:
         return [], {}
-    exact = len(all_tails) <= budget.max_exact_tails
-    if exact:
-        tails = list(all_tails)
-    else:
-        rng = random.Random(budget.rng_seed)
-        tails = rng.sample(list(all_tails), budget.max_exact_tails)
+    exact = total <= budget.tail_samples
+    sampled = sampled_possible_unseen_sequences(state, budget.unseen_length, budget.tail_samples)
+    tails = ["".join(t) for t in sampled]
+    if not tails:
+        return [], {}
 
     openers = enumerate_openers(board, region_lines=budget.base_max_lines)
     sample = tails[: min(len(tails), budget.screen_sample)]
