@@ -42,3 +42,15 @@ class Edge:
     exact: bool
     landing: tuple[tuple[CoarseNode, int], ...]
     fail_tails: tuple[str, ...] = ()
+
+
+def advance_phase(phase: int, height: int) -> int:
+    """Bag phase after a PC clearing ``height`` lines.
+
+    A PC clearing L lines consumes 2.5*L pieces (4L cells / 4 per piece over a
+    10-wide board), so the phase advances by (2.5*L) mod 7. L must be even.
+    """
+    if height % 2 != 0:
+        raise ValueError(f"PC height (lines) must be even, got {height}")
+    pieces = (height * 5) // 2  # 2.5 * height
+    return (phase + pieces) % 7

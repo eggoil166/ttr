@@ -1,6 +1,6 @@
 import unittest
 
-from ttr.agent.blitz.family_graph import FineNode, Edge
+from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase
 
 
 class DataModelTests(unittest.TestCase):
@@ -20,6 +20,26 @@ class DataModelTests(unittest.TestCase):
         self.assertEqual(edge.coverage, 1.0)
         self.assertEqual(edge.landing[0], (("T", 4), 207))
         self.assertIsInstance(hash(edge), int)
+
+
+class PhaseArithmeticTests(unittest.TestCase):
+    def test_four_line_pc_advances_phase_by_three(self):
+        # 4-line PC = 10 pieces, 10 % 7 = 3
+        self.assertEqual(advance_phase(1, 4), (1 + 3) % 7)
+        self.assertEqual(advance_phase(5, 4), (5 + 3) % 7)
+
+    def test_six_line_pc_advances_phase_by_one(self):
+        # 6-line PC = 15 pieces, 15 % 7 = 1
+        self.assertEqual(advance_phase(0, 6), 1)
+        self.assertEqual(advance_phase(6, 6), 0)
+
+    def test_eight_line_pc_advances_phase_by_six(self):
+        # 8-line PC = 20 pieces, 20 % 7 = 6
+        self.assertEqual(advance_phase(0, 8), 6)
+
+    def test_odd_height_rejected(self):
+        with self.assertRaises(ValueError):
+            advance_phase(0, 5)
 
 
 if __name__ == "__main__":
