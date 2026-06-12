@@ -1,7 +1,7 @@
 import unittest
 
 from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
-from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board
+from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board, closed_set
 
 
 class DataModelTests(unittest.TestCase):
@@ -41,6 +41,36 @@ class PhaseArithmeticTests(unittest.TestCase):
     def test_odd_height_rejected(self):
         with self.assertRaises(ValueError):
             advance_phase(0, 5)
+
+
+def _edge(source, landing, coverage=1.0):
+    return Edge(
+        source=source, opener=("O", 0, 0, True), coverage=coverage, tested=1,
+        exact=True, landing=tuple((b, 1) for b in landing), fail_tails=(),
+    )
+
+
+class ClosedSetTests(unittest.TestCase):
+    def test_two_cycle_survives(self):
+        a, b = ("T", 1), ("I", 4)
+        edges = {a: [_edge(a, [b])], b: [_edge(b, [a])]}
+        self.assertEqual(closed_set(edges, theta=1.0), {a, b})
+
+    def test_node_landing_outside_set_is_dropped(self):
+        a, b, dead = ("T", 1), ("I", 4), ("S", 2)
+        edges = {a: [_edge(a, [b])], b: [_edge(b, [dead])]}
+        self.assertEqual(closed_set(edges, theta=1.0), set())
+
+    def test_feeder_into_cycle_survives(self):
+        a, b, c = ("T", 1), ("I", 4), ("O", 0)
+        edges = {a: [_edge(a, [b])], b: [_edge(b, [a])], c: [_edge(c, [a])]}
+        self.assertEqual(closed_set(edges, theta=1.0), {a, b, c})
+
+    def test_threshold_excludes_low_coverage_edges(self):
+        a, b = ("T", 1), ("I", 4)
+        edges = {a: [_edge(a, [b], coverage=0.9)], b: [_edge(b, [a], coverage=1.0)]}
+        self.assertEqual(closed_set(edges, theta=0.95), set())
+        self.assertEqual(closed_set(edges, theta=0.85), {a, b})
 
 
 class ProjectionTests(unittest.TestCase):

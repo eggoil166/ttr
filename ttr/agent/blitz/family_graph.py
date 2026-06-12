@@ -76,3 +76,32 @@ def fine_node_from_board(board: Board, *, preview_pieces: int = 5) -> FineNode |
 def coarse_of_board(board: Board) -> CoarseNode | None:
     node = fine_node_from_board(board)
     return None if node is None else node.coarse
+
+
+def _has_staying_strategy(
+    node_edges: list[Edge], survivors: set[CoarseNode], theta: float
+) -> bool:
+    for edge in node_edges:
+        if edge.coverage + 1e-9 < theta:
+            continue
+        if all(target in survivors for target, _count in edge.landing):
+            return True
+    return False
+
+
+def closed_set(
+    edges: dict[CoarseNode, list[Edge]], *, theta: float
+) -> set[CoarseNode]:
+    """Greatest fixpoint: the maximal set of nodes from which infinite in-set PC
+    play is possible. A node stays iff it has at least one edge with
+    coverage >= theta whose every landing target is also in the set.
+    """
+    survivors = set(edges.keys())
+    changed = True
+    while changed:
+        changed = False
+        for node in list(survivors):
+            if not _has_staying_strategy(edges.get(node, []), survivors, theta):
+                survivors.discard(node)
+                changed = True
+    return survivors
