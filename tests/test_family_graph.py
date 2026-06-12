@@ -1,6 +1,7 @@
 import unittest
 
-from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase
+from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
+from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board
 
 
 class DataModelTests(unittest.TestCase):
@@ -40,6 +41,23 @@ class PhaseArithmeticTests(unittest.TestCase):
     def test_odd_height_rejected(self):
         with self.assertRaises(ValueError):
             advance_phase(0, 5)
+
+
+class ProjectionTests(unittest.TestCase):
+    def test_osilz_boundary_projects_to_expected_fine_node(self):
+        current, hold, preview, bag_index = _parse_blitz_rust_boundary("T,-,OSILZ,1")
+        board = _board_from_blitz_rust_boundary(current, hold, preview, bag_index)
+        node = fine_node_from_board(board)
+        self.assertEqual(node.current, "T")
+        self.assertIsNone(node.hold)
+        self.assertEqual(node.preview, ("O", "S", "I", "L", "Z"))
+        self.assertEqual(node.phase, 1)
+        self.assertEqual(node.coarse, (None, 1))
+
+    def test_coarse_of_board_matches_fine(self):
+        current, hold, preview, bag_index = _parse_blitz_rust_boundary("T,-,OSILZ,1")
+        board = _board_from_blitz_rust_boundary(current, hold, preview, bag_index)
+        self.assertEqual(coarse_of_board(board), (None, 1))
 
 
 if __name__ == "__main__":

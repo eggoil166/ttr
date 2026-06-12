@@ -7,6 +7,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ttr.board import Board
+
+from .visibility import visible_blitz_state
+
 # A coarse loop state: (hold piece or None, bag phase 0..6).
 CoarseNode = tuple[str | None, int]
 
@@ -54,3 +58,21 @@ def advance_phase(phase: int, height: int) -> int:
         raise ValueError(f"PC height (lines) must be even, got {height}")
     pieces = (height * 5) // 2  # 2.5 * height
     return (phase + pieces) % 7
+
+
+def fine_node_from_board(board: Board, *, preview_pieces: int = 5) -> FineNode | None:
+    """Project a board's visible boundary to a FineNode, or None if no current."""
+    state = visible_blitz_state(board, preview_pieces=preview_pieces)
+    if state.current is None:
+        return None
+    return FineNode(
+        current=state.current,
+        hold=state.hold,
+        preview=tuple(state.preview),
+        phase=state.next_queue_bag_index,
+    )
+
+
+def coarse_of_board(board: Board) -> CoarseNode | None:
+    node = fine_node_from_board(board)
+    return None if node is None else node.coarse
