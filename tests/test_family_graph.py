@@ -1,7 +1,8 @@
 import unittest
+from unittest.mock import patch
 
 from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
-from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board, closed_set, graph_to_json, graph_from_json, compute_edges, EdgeBudget
+from ttr.agent.blitz.family_graph import FineNode, Edge, advance_phase, fine_node_from_board, coarse_of_board, closed_set, graph_to_json, graph_from_json, compute_edges, EdgeBudget, explore, ExploreCaps
 
 
 class DataModelTests(unittest.TestCase):
@@ -122,6 +123,33 @@ class ComputeEdgesTests(unittest.TestCase):
         self.assertEqual(sum(c for _b, c in edge.landing), covered)
         for (h, p), _c in edge.landing:
             self.assertIn(p, range(7))
+
+
+class ExploreTests(unittest.TestCase):
+    def test_bfs_expands_dedups_and_uses_representative_boards(self):
+        seed = FineNode(current="T", hold=None, preview=("O", "S", "I", "L", "Z"), phase=1)
+        node_b = FineNode(current="S", hold="T", preview=("I", "L", "Z", "J", "O"), phase=4)
+
+        def fake_edges(node, *, budget):
+            if node.coarse == (None, 1):
+                edge = Edge(source=(None, 1), opener=("O", 0, 0, True), coverage=1.0,
+                            tested=1, exact=True, landing=((("T", 4), 1),), fail_tails=())
+                return [edge], {("T", 4): node_b}
+            if node.coarse == ("T", 4):
+                edge = Edge(source=("T", 4), opener=("T", 0, 6, False), coverage=1.0,
+                            tested=1, exact=True, landing=(((None, 1), 1),), fail_tails=())
+                return [edge], {(None, 1): seed}
+            return [], {}
+
+        with patch(
+            "ttr.agent.blitz.family_graph._compute_edges_with_boards", side_effect=fake_edges
+        ):
+            edges = explore(seed, caps=ExploreCaps(max_fine_nodes=10, max_rounds=5))
+
+        self.assertEqual(set(edges), {(None, 1), ("T", 4)})
+        self.assertEqual(edges[(None, 1)][0].landing, ((("T", 4), 1),))
+        # the cycle back to seed's coarse node must not cause infinite expansion
+        self.assertEqual(len(edges[(None, 1)]), 1)
 
 
 if __name__ == "__main__":

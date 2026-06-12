@@ -144,6 +144,7 @@ class EdgeBudget:
     escalate_max_lines: int = 6
     escalate_max_locks: int = 15
     rng_seed: int = 1234
+    screen_sample: int = 12
 
 
 def _board_from_fine(node: FineNode) -> Board:
@@ -154,9 +155,9 @@ def _board_from_fine(node: FineNode) -> Board:
     return board
 
 
-def _one_pc_landing(board: Board, opener, tail: str, budget: EdgeBudget) -> CoarseNode | None:
+def _one_pc_landing_board(board: Board, opener, tail: str, budget: EdgeBudget):
     """Commit the opener on (board+tail), complete one PC with height escalation,
-    and return the landing coarse node, or None if no PC completes."""
+    and return the post-PC Board, or None if no PC completes."""
     full = clone_board(board)
     full._queue = list(board._queue) + list(tail)
     post = replay_inputs(full, opener.inputs, handling=DEFAULT_HANDLING)
@@ -164,32 +165,32 @@ def _one_pc_landing(board: Board, opener, tail: str, budget: EdgeBudget) -> Coar
     if root_mask is None:
         return None
     result = solve_rust_pc_chain_escalating(
-        post,
-        max_pcs=1,
-        max_total_locks=(budget.escalate_max_locks + 5),
-        preview_pieces=16,
-        base_max_lines=budget.base_max_lines,
-        base_max_locks=budget.base_max_locks,
-        escalate_max_lines=budget.escalate_max_lines,
-        escalate_max_locks=budget.escalate_max_locks,
-        candidate_limit=budget.candidate_limit,
-        branch_limit=budget.branch_limit,
-        max_states=budget.max_states,
-        signatures="any",
+        post, max_pcs=1, max_total_locks=(budget.escalate_max_locks + 5),
+        preview_pieces=16, base_max_lines=budget.base_max_lines,
+        base_max_locks=budget.base_max_locks, escalate_max_lines=budget.escalate_max_lines,
+        escalate_max_locks=budget.escalate_max_locks, candidate_limit=budget.candidate_limit,
+        branch_limit=budget.branch_limit, max_states=budget.max_states, signatures="any",
         root_initial_mask=root_mask,
     )
     if result.all_clears < 1:
         return None
-    return coarse_of_board(result.final_board)
+    return result.final_board
 
 
-def compute_edges(node: FineNode, *, budget: EdgeBudget = EdgeBudget()) -> list[Edge]:
-    """Top-k committed-first-move edges out of a fine node, with belief coverage
-    and landing sets measured over the node's consistent hidden tails."""
+def _one_pc_landing(board: Board, opener, tail: str, budget: EdgeBudget) -> CoarseNode | None:
+    landed = _one_pc_landing_board(board, opener, tail, budget)
+    return None if landed is None else coarse_of_board(landed)
+
+
+def _compute_edges_with_boards(
+    node: FineNode, *, budget: EdgeBudget = EdgeBudget()
+) -> tuple[list[Edge], dict[CoarseNode, FineNode]]:
+    """Like compute_edges, but also returns one representative landing FineNode per
+    distinct landing coarse node (captured during the same solves, no re-solve)."""
     board = _board_from_fine(node)
     all_tails = boundary_tails(board, unseen_length=budget.unseen_length)
     if not all_tails:
-        return []
+        return [], {}
     exact = len(all_tails) <= budget.max_exact_tails
     if exact:
         tails = list(all_tails)
@@ -198,7 +199,7 @@ def compute_edges(node: FineNode, *, budget: EdgeBudget = EdgeBudget()) -> list[
         tails = rng.sample(list(all_tails), budget.max_exact_tails)
 
     openers = enumerate_openers(board, region_lines=budget.base_max_lines)
-    sample = tails[: min(len(tails), 40)]
+    sample = tails[: min(len(tails), budget.screen_sample)]
     screened = sorted(
         openers,
         key=lambda op: -screen_opener(
@@ -208,17 +209,26 @@ def compute_edges(node: FineNode, *, budget: EdgeBudget = EdgeBudget()) -> list[
     chosen = screened[: budget.top_k]
 
     edges: list[Edge] = []
+    reps: dict[CoarseNode, FineNode] = {}
     for opener in chosen:
         landing: Counter[CoarseNode] = Counter()
         fails: list[str] = []
         for tail in tails:
-            target = _one_pc_landing(board, opener, tail, budget)
+            landed = _one_pc_landing_board(board, opener, tail, budget)
+            if landed is None:
+                fails.append(tail)
+                continue
+            target = coarse_of_board(landed)
             if target is None:
                 fails.append(tail)
-            else:
-                landing[target] += 1
+                continue
+            landing[target] += 1
+            if target not in reps:
+                rep = fine_node_from_board(landed)
+                if rep is not None:
+                    reps[target] = rep
         tested = len(tails)
-        covered = tested - len(fails)
+        covered = sum(landing.values())
         edges.append(
             Edge(
                 source=node.coarse,
@@ -231,6 +241,51 @@ def compute_edges(node: FineNode, *, budget: EdgeBudget = EdgeBudget()) -> list[
             )
         )
     edges.sort(key=lambda e: -e.coverage)
+    return edges, reps
+
+
+def compute_edges(node: FineNode, *, budget: EdgeBudget = EdgeBudget()) -> list[Edge]:
+    """Top-k committed-first-move edges out of a fine node, with belief coverage
+    and landing sets measured over the node's consistent hidden tails."""
+    edges, _reps = _compute_edges_with_boards(node, budget=budget)
+    return edges
+
+
+@dataclass(frozen=True)
+class ExploreCaps:
+    max_fine_nodes: int = 40
+    max_rounds: int = 6  # stop after this many BFS rounds even if frontier remains
+
+
+def explore(
+    seed: FineNode, *, budget: EdgeBudget = EdgeBudget(), caps: ExploreCaps = ExploreCaps()
+) -> dict[CoarseNode, list[Edge]]:
+    """Lazy BFS from ``seed`` over concrete boundaries, returning the coarse
+    (hold,phase) edge map. Each newly reached coarse node is expanded once, using
+    a representative post-PC boundary captured during edge computation. Terminates
+    on either cap (max distinct fine nodes expanded, or max BFS rounds)."""
+    edges: dict[CoarseNode, list[Edge]] = {}
+    seen_coarse: set[CoarseNode] = set()
+    frontier: list[FineNode] = [seed]
+    explored = 0
+    rounds = 0
+    while frontier and explored < caps.max_fine_nodes and rounds < caps.max_rounds:
+        rounds += 1
+        next_frontier: list[FineNode] = []
+        for fine in frontier:
+            if fine.coarse in seen_coarse:
+                continue
+            if explored >= caps.max_fine_nodes:
+                break
+            node_edges, reps = _compute_edges_with_boards(fine, budget=budget)
+            explored += 1
+            seen_coarse.add(fine.coarse)
+            if node_edges:
+                edges[fine.coarse] = node_edges
+            for target, rep_fine in reps.items():
+                if target not in seen_coarse:
+                    next_frontier.append(rep_fine)
+        frontier = next_frontier
     return edges
 
 
