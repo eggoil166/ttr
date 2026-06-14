@@ -65,3 +65,84 @@ class RecoveryConfig:
     handling: HandlingProfile = DEFAULT_HANDLING
     # Phase-2 seam: re-rank landings by value when set. Unused in Phase 1.
     value_fn: Callable[[RecoveryLanding], float] | None = None
+
+
+# Hook type aliases. score_state is the BlitzScoreState | None at decision time.
+PcHook = Callable[[object, object], "object | None"]
+BridgeHook = Callable[[object], "object | None"]
+FallbackHook = Callable[[object, object], "object | None"]
+LandingFn = Callable[[object], RecoveryLanding]
+
+
+class RecoveryPolicy:
+    """Stateful recovery-setup policy: PC -> bridge -> safe stack.
+
+    Hooks are injectable for testing; ``None`` means "use the real default",
+    wired in :meth:`with_defaults`. The policy keeps only PC-chain commitment
+    state between calls and resets it on an all-clear.
+    """
+
+    def __init__(
+        self,
+        *,
+        config: RecoveryConfig | None = None,
+        pc_hook: PcHook | None = None,
+        bridge_hook: BridgeHook | None = None,
+        fallback_hook: FallbackHook | None = None,
+        landing_fn: LandingFn | None = None,
+    ) -> None:
+        self.config = config or RecoveryConfig()
+        self._pc_hook = pc_hook
+        self._bridge_hook = bridge_hook
+        self._fallback_hook = fallback_hook
+        self._landing_fn = landing_fn or _default_landing
+        self._committed = False
+
+    def choose(self, board, *, score_state) -> RecoveryDecision | None:
+        # 1. Attempt a PC (boundary or committed continuation).
+        if self._pc_hook is not None:
+            pc = self._pc_hook(board, score_state)
+            if pc is not None:
+                self._committed = True
+                return self._decision(board, pc.lock, "pc", _pc_plan(pc))
+
+        # 2. Else play one coverage-ranked bridge piece.
+        if self._bridge_hook is not None:
+            bridge = self._bridge_hook(board)
+            if bridge is not None:
+                source = f"bridge:{bridge.solved_tails}/{bridge.tested_tails}"
+                return self._decision(board, bridge.lock, source, None)
+
+        # 3. Else stack safely so we never top out.
+        if self._fallback_hook is not None:
+            lock = self._fallback_hook(board, score_state)
+            if lock is not None:
+                return self._decision(board, lock, "fallback", None)
+
+        return None
+
+    def _decision(self, board, lock, source, pc_plan) -> RecoveryDecision:
+        if _locked_all_clear(lock):
+            self._committed = False
+        return RecoveryDecision(
+            lock=lock,
+            source=source,
+            pc_plan=pc_plan,
+            landing=self._landing_fn(board),
+        )
+
+
+def _pc_plan(pc):
+    return getattr(pc, "pc_plan", None)
+
+
+def _locked_all_clear(lock) -> bool:
+    metadata = getattr(getattr(lock, "board", None), "lock_metadata", None)
+    return bool(metadata) and metadata[-1].all_clear
+
+
+def _default_landing(board) -> RecoveryLanding:
+    from .visibility import visible_blitz_state
+
+    state = visible_blitz_state(board)
+    return RecoveryLanding(hold=state.hold, bag_index=state.next_queue_bag_index)

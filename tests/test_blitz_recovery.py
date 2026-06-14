@@ -35,5 +35,120 @@ class _FakeLock:
         self.input_sequence = inputs
 
 
+from ttr.agent.blitz.recovery import RecoveryPolicy
+
+
+class _FakeBoard:
+    """Minimal stand-in: occupied_cells controls the empty-boundary check."""
+
+    def __init__(self, occupied_cells=0, hold=None, bag_index=0):
+        self._occupied = occupied_cells
+        self._hold = hold
+        self._bag_index = bag_index
+
+    # RecoveryPolicy reads landing via the injected _landing_fn in tests,
+    # so the board only needs to be an opaque token here.
+
+
+def _landing(board):
+    return _FakeLanding(board._hold, board._bag_index)
+
+
+class _FakeLanding:
+    def __init__(self, hold, bag_index):
+        self.hold = hold
+        self.bag_index = bag_index
+
+
+class _Choice:
+    def __init__(self, inputs):
+        self.lock = _FakeLock2(inputs)
+
+
+class _FakeLock2:
+    def __init__(self, inputs):
+        self.input_sequence = inputs
+        self.board = _LockBoard(all_clear=False)
+
+
+class _LockBoard:
+    def __init__(self, all_clear):
+        self.lock_metadata = [_Meta(all_clear)]
+
+
+class _Meta:
+    def __init__(self, all_clear):
+        self.all_clear = all_clear
+        self.lines_cleared = 4 if all_clear else 0
+
+
+class RecoveryPrecedenceTest(unittest.TestCase):
+    def _policy(self, *, pc=None, bridge=None, fallback=None):
+        return RecoveryPolicy(
+            pc_hook=pc,
+            bridge_hook=bridge,
+            fallback_hook=fallback,
+            landing_fn=_landing,
+        )
+
+    def test_pc_available_returns_pc_source(self):
+        policy = self._policy(
+            pc=lambda board, score_state: _PcResult(("hardDrop",), "4", 1, 1, 4),
+            bridge=lambda board: self.fail("bridge must not run when PC exists"),
+            fallback=lambda board, score_state: self.fail("fallback must not run"),
+        )
+        decision = policy.choose(_FakeBoard(occupied_cells=0), score_state=None)
+        self.assertEqual(decision.source, "pc")
+        self.assertEqual(decision.inputs, ("hardDrop",))
+
+    def test_no_pc_falls_to_bridge(self):
+        policy = self._policy(
+            pc=lambda board, score_state: None,
+            bridge=lambda board: _BridgeResult(("moveLeft", "hardDrop"), 9, 12),
+            fallback=lambda board, score_state: self.fail("fallback must not run"),
+        )
+        decision = policy.choose(_FakeBoard(occupied_cells=8), score_state=None)
+        self.assertEqual(decision.source, "bridge:9/12")
+        self.assertEqual(decision.inputs, ("moveLeft", "hardDrop"))
+
+    def test_no_pc_no_bridge_falls_to_safe_stack(self):
+        policy = self._policy(
+            pc=lambda board, score_state: None,
+            bridge=lambda board: None,
+            fallback=lambda board, score_state: _FakeLock2(("hardDrop",)),
+        )
+        decision = policy.choose(_FakeBoard(occupied_cells=8), score_state=None)
+        self.assertEqual(decision.source, "fallback")
+
+    def test_returns_none_when_everything_fails(self):
+        policy = self._policy(
+            pc=lambda board, score_state: None,
+            bridge=lambda board: None,
+            fallback=lambda board, score_state: None,
+        )
+        self.assertIsNone(policy.choose(_FakeBoard(occupied_cells=8), score_state=None))
+
+
+class _PcResult:
+    def __init__(self, inputs, signature, successes, tested, goal_locks):
+        self.lock = _FakeLock2(inputs)
+        self.candidate = _PcCandidate(signature, successes, tested, goal_locks)
+
+
+class _PcCandidate:
+    def __init__(self, signature, successes, tested, goal_locks):
+        self.signature = signature
+        self.successes = successes
+        self.tested = tested
+        self.goal_locks = goal_locks
+
+
+class _BridgeResult:
+    def __init__(self, inputs, solved_tails, tested_tails):
+        self.lock = _FakeLock2(inputs)
+        self.solved_tails = solved_tails
+        self.tested_tails = tested_tails
+
+
 if __name__ == "__main__":
     unittest.main()
