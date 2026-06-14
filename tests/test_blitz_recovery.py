@@ -150,5 +150,32 @@ class _BridgeResult:
         self.tested_tails = tested_tails
 
 
+from ttr.board import Board
+from ttr.prng import generate_sequence
+
+
+class RecoveryDefaultsIntegrationTest(unittest.TestCase):
+    """Slow: shells out to the Rust solver at a tiny budget. ~seconds."""
+
+    def test_choose_returns_a_decision_on_a_fresh_board(self):
+        from ttr.agent.blitz.recovery import RecoveryConfig
+
+        config = RecoveryConfig(
+            pc_max_states=400,
+            pc_tail_limit=4,
+            bridge_unseen_length=3,
+            bridge_tail_limit=4,
+            fallback_width=20,
+        )
+        policy = RecoveryPolicy.with_defaults(config)
+        board = Board(generate_sequence(12345, 60))
+        decision = policy.choose(board, score_state=None)
+        self.assertIsNotNone(decision)
+        self.assertIn(
+            decision.source.split(":", 1)[0], {"pc", "pc-follow", "bridge", "fallback"}
+        )
+        self.assertTrue(decision.inputs)
+
+
 if __name__ == "__main__":
     unittest.main()
