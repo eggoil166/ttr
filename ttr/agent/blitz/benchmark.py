@@ -9,11 +9,15 @@ from time import perf_counter
 
 from pathlib import Path
 
+from ttr.board import Board
 from ttr.prng import generate_sequence
 from ttr.replay import load_ttr
 
+from ..cost import replay_inputs
+from ..blitz_score import BlitzScoreState, score_lock_metadata
 from .patterns import PcRoute
 from .policy import BlitzPolicy
+from .recovery import RecoveryConfig, RecoveryPolicy
 from .runner import BLITZ_FRAMES, BlitzBotConfig, BlitzResult, BlitzSession
 
 
@@ -333,6 +337,185 @@ def run_blitz_benchmark(
         if progress is not None:
             progress(index, total, evaluation)
     return BlitzBenchmarkSummary(tuple(evaluations))
+
+
+@dataclass(frozen=True)
+class RecoverySeedEvaluation:
+    seed: int
+    score: int
+    level: int
+    pieces_placed: int
+    total_frames: int
+    pc_count: int
+    longest_pc_streak: int
+    bag_pc_fraction: float
+    bridge_overhead: float
+    wall_seconds: float
+    source_counts: tuple[tuple[str, int], ...]
+
+    @property
+    def score_per_frame(self) -> float:
+        return self.score / self.total_frames if self.total_frames else 0.0
+
+    @property
+    def pieces_per_pc(self) -> float:
+        return self.pieces_placed / self.pc_count if self.pc_count else 0.0
+
+
+def evaluate_recovery_seed(
+    seed: int,
+    *,
+    config: RecoveryConfig | None = None,
+    queue_len: int = 1_800,
+    no_szo: bool = False,
+    max_pieces: int = 1_600,
+    frame_limit: int = BLITZ_FRAMES,
+) -> RecoverySeedEvaluation:
+    config = config or RecoveryConfig()
+    policy = RecoveryPolicy.with_defaults(config)
+    board = Board(generate_sequence(seed, queue_len, no_szo=no_szo))
+    score_state = BlitzScoreState()
+    run_started = perf_counter()
+
+    pieces = 0
+    pc_count = 0
+    bridge_locks = 0
+    longest_streak = 0
+    current_streak = 0
+    # A "bag" boundary is an empty board; count PCs vs. bag attempts coarsely
+    # by counting all-clears against the number of PC-or-bridge cycles.
+    cycles = 0
+    in_cycle = False
+    sources: Counter[str] = Counter()
+
+    while board.current is not None and score_state.frames_elapsed < frame_limit:
+        if pieces >= max_pieces:
+            break
+        decision = policy.choose(board, score_state=score_state)
+        if decision is None:
+            break
+        lock = decision.lock
+        if score_state.frames_elapsed + lock.frames > frame_limit:
+            break
+        next_board = replay_inputs(board, lock.input_sequence, handling=config.handling)
+        if not next_board.lock_history:
+            break
+        metadata = next_board.lock_metadata[-1]
+        score_state, _scored = score_lock_metadata(
+            score_state, metadata, frames=lock.frames
+        )
+        board = next_board
+        pieces += 1
+        sources[_source_bucket(decision.source)] += 1
+        if not in_cycle:
+            cycles += 1
+            in_cycle = True
+        if decision.source.startswith("bridge"):
+            bridge_locks += 1
+        if metadata.all_clear:
+            pc_count += 1
+            current_streak += 1
+            longest_streak = max(longest_streak, current_streak)
+            in_cycle = False
+        elif metadata.lines_cleared == 0 and decision.source.startswith("bridge"):
+            current_streak = 0  # a bridge breaks the consecutive-PC run
+
+    wall_seconds = perf_counter() - run_started
+    bag_pc_fraction = pc_count / cycles if cycles else 0.0
+    bridge_overhead = bridge_locks / pc_count if pc_count else float(bridge_locks)
+    return RecoverySeedEvaluation(
+        seed=seed,
+        score=score_state.score,
+        level=score_state.level,
+        pieces_placed=pieces,
+        total_frames=score_state.frames_elapsed,
+        pc_count=pc_count,
+        longest_pc_streak=longest_streak,
+        bag_pc_fraction=bag_pc_fraction,
+        bridge_overhead=bridge_overhead,
+        wall_seconds=wall_seconds,
+        source_counts=tuple(sorted(sources.items())),
+    )
+
+
+@dataclass(frozen=True)
+class RecoveryBenchmarkSummary:
+    evaluations: tuple[RecoverySeedEvaluation, ...]
+
+    @property
+    def seed_count(self) -> int:
+        return len(self.evaluations)
+
+    @property
+    def scores(self) -> tuple[int, ...]:
+        return tuple(e.score for e in self.evaluations)
+
+    @property
+    def average_score(self) -> float:
+        return mean(self.scores) if self.scores else 0.0
+
+    @property
+    def median_score(self) -> float:
+        return median(self.scores) if self.scores else 0.0
+
+    @property
+    def min_score(self) -> int:
+        return min(self.scores, default=0)
+
+    @property
+    def max_score(self) -> int:
+        return max(self.scores, default=0)
+
+    @property
+    def stdev_score(self) -> float:
+        return pstdev(self.scores) if len(self.scores) > 1 else 0.0
+
+    @property
+    def average_pc_count(self) -> float:
+        values = tuple(e.pc_count for e in self.evaluations)
+        return mean(values) if values else 0.0
+
+    @property
+    def average_longest_pc_streak(self) -> float:
+        values = tuple(e.longest_pc_streak for e in self.evaluations)
+        return mean(values) if values else 0.0
+
+    @property
+    def average_bag_pc_fraction(self) -> float:
+        values = tuple(e.bag_pc_fraction for e in self.evaluations)
+        return mean(values) if values else 0.0
+
+    @property
+    def average_bridge_overhead(self) -> float:
+        values = tuple(e.bridge_overhead for e in self.evaluations)
+        return mean(values) if values else 0.0
+
+
+def run_recovery_benchmark(
+    seeds: tuple[int, ...],
+    *,
+    config: RecoveryConfig | None = None,
+    queue_len: int = 1_800,
+    no_szo: bool = False,
+    max_pieces: int = 1_600,
+    frame_limit: int = BLITZ_FRAMES,
+    progress: "Callable[[int, int, RecoverySeedEvaluation], None] | None" = None,
+) -> RecoveryBenchmarkSummary:
+    evaluations: list[RecoverySeedEvaluation] = []
+    total = len(seeds)
+    for index, seed in enumerate(seeds, start=1):
+        evaluation = evaluate_recovery_seed(
+            seed,
+            config=config,
+            queue_len=queue_len,
+            no_szo=no_szo,
+            max_pieces=max_pieces,
+            frame_limit=frame_limit,
+        )
+        evaluations.append(evaluation)
+        if progress is not None:
+            progress(index, total, evaluation)
+    return RecoveryBenchmarkSummary(tuple(evaluations))
 
 
 def _source_bucket(source: str) -> str:
