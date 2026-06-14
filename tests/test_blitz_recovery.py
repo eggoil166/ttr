@@ -177,5 +177,32 @@ class RecoveryDefaultsIntegrationTest(unittest.TestCase):
         self.assertTrue(decision.inputs)
 
 
+class BlitzBotRecoveryDelegationTest(unittest.TestCase):
+    def test_choose_delegates_to_recovery_policy_when_set(self):
+        from ttr.agent.blitz.runner import BlitzBot
+        from ttr.agent.blitz.recovery import RecoveryDecision, RecoveryLanding
+
+        class _StubPolicy:
+            def __init__(self):
+                self.calls = 0
+
+            def choose(self, board, *, score_state=None):
+                self.calls += 1
+                return RecoveryDecision(
+                    lock=_FakeLock2(("hardDrop",)),
+                    source="pc",
+                    pc_plan=None,
+                    landing=RecoveryLanding(hold=None, bag_index=0),
+                )
+
+        stub = _StubPolicy()
+        bot = BlitzBot(recovery_policy=stub)
+        board = Board(generate_sequence(7, 30))
+        decision = bot.choose(board)
+        self.assertEqual(stub.calls, 1)
+        self.assertEqual(decision.source, "pc")
+        self.assertEqual(decision.inputs, ("hardDrop",))
+
+
 if __name__ == "__main__":
     unittest.main()
