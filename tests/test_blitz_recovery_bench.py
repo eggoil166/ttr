@@ -52,5 +52,37 @@ class RecoveryEvaluationTest(unittest.TestCase):
         self.assertGreaterEqual(summary.average_pc_count, 0.0)
 
 
+# Append to tests/test_blitz_recovery_bench.py
+from ttr.agent.blitz.benchmark import (
+    RecoveryBenchmarkSummary,
+    RecoverySeedEvaluation,
+    ReplayBaseline,
+    ReplayBaselineEntry,
+    format_recovery_report,
+)
+
+
+class ReportFormattingTest(unittest.TestCase):
+    def test_report_mentions_both_distributions(self):
+        summary = RecoveryBenchmarkSummary(
+            (
+                RecoverySeedEvaluation(
+                    seed=1, score=1_000_000, level=10, pieces_placed=200,
+                    total_frames=7200, pc_count=15, longest_pc_streak=4,
+                    bag_pc_fraction=0.6, bridge_overhead=2.0, wall_seconds=1.0,
+                    source_counts=(("pc", 100), ("bridge", 80), ("fallback", 20)),
+                ),
+            )
+        )
+        baseline = ReplayBaseline(
+            (ReplayBaselineEntry(seed=1, score=2_500_000, level=15, path="a.ttr"),)
+        )
+        report = format_recovery_report(summary, baseline)
+        self.assertIn("recovery", report.lower())
+        self.assertIn("replay", report.lower())
+        self.assertIn("1000000", report.replace(",", ""))
+        self.assertIn("2500000", report.replace(",", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

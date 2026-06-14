@@ -491,6 +491,34 @@ class RecoveryBenchmarkSummary:
         return mean(values) if values else 0.0
 
 
+def format_recovery_report(
+    summary: RecoveryBenchmarkSummary,
+    baseline: ReplayBaseline | None = None,
+) -> str:
+    lines = [
+        "Recovery-setup policy",
+        f"  seeds:            {summary.seed_count}",
+        f"  score mean:       {summary.average_score:,.0f}",
+        f"  score median:     {summary.median_score:,.0f}",
+        f"  score min/max:    {summary.min_score:,} / {summary.max_score:,}",
+        f"  score stdev:      {summary.stdev_score:,.0f}",
+        f"  PCs/game (avg):   {summary.average_pc_count:.1f}",
+        f"  longest streak:   {summary.average_longest_pc_streak:.1f}",
+        f"  bag PC fraction:  {summary.average_bag_pc_fraction:.2f}",
+        f"  bridge overhead:  {summary.average_bridge_overhead:.2f}",
+    ]
+    if baseline is not None and baseline.count:
+        lines += [
+            "Replay baseline (data/blitz)",
+            f"  replays:          {baseline.count}",
+            f"  score mean:       {baseline.mean_score:,.0f}",
+            f"  score median:     {baseline.median_score:,.0f}",
+            f"  score min/max:    {baseline.min_score:,} / {baseline.max_score:,}",
+            f"  score stdev:      {baseline.stdev_score:,.0f}",
+        ]
+    return "\n".join(lines)
+
+
 def run_recovery_benchmark(
     seeds: tuple[int, ...],
     *,
