@@ -51,7 +51,9 @@ class _FakeBoard:
 
 
 def _landing(board):
-    return _FakeLanding(board._hold, board._bag_index)
+    # Robust to either a _FakeBoard (pre-decision) or a fake lock board
+    # (post-decision); precedence tests don't assert on landing values.
+    return _FakeLanding(getattr(board, "_hold", None), getattr(board, "_bag_index", 0))
 
 
 class _FakeLanding:
@@ -172,7 +174,7 @@ class RecoveryDefaultsIntegrationTest(unittest.TestCase):
         decision = policy.choose(board, score_state=None)
         self.assertIsNotNone(decision)
         self.assertIn(
-            decision.source.split(":", 1)[0], {"pc", "pc-follow", "bridge", "fallback"}
+            decision.source.split(":", 1)[0], {"pc", "bridge", "fallback"}
         )
         self.assertTrue(decision.inputs)
 
@@ -202,6 +204,65 @@ class BlitzBotRecoveryDelegationTest(unittest.TestCase):
         self.assertEqual(stub.calls, 1)
         self.assertEqual(decision.source, "pc")
         self.assertEqual(decision.inputs, ("hardDrop",))
+
+
+class _LineMeta:
+    def __init__(self, lines_cleared):
+        self.lines_cleared = lines_cleared
+
+
+class _MetaBoard:
+    def __init__(self, metas):
+        self.lock_metadata = list(metas)
+
+
+class CommitmentLogicTest(unittest.TestCase):
+    """Fast unit tests for the PC-chain commitment bookkeeping (no solver)."""
+
+    def test_parse_signature(self):
+        from ttr.agent.blitz.recovery import _parse_signature
+
+        self.assertEqual(_parse_signature(""), ())
+        self.assertEqual(_parse_signature("any"), ())
+        self.assertEqual(_parse_signature("4"), (4,))
+        self.assertEqual(_parse_signature("2+2"), (2, 2))
+
+    def test_remaining_target_reports_full_signature_before_any_clear(self):
+        from ttr.agent.blitz.recovery import _CommitmentState, _remaining_target
+
+        state = _CommitmentState(
+            signature=(2, 2), max_locks=4, start_lock_count=0, active=True
+        )
+        board = _MetaBoard([])
+        self.assertEqual(_remaining_target(board, state), ((2, 2), 4))
+
+    def test_remaining_target_advances_past_a_matching_clear(self):
+        from ttr.agent.blitz.recovery import _CommitmentState, _remaining_target
+
+        state = _CommitmentState(
+            signature=(2, 2), max_locks=4, start_lock_count=0, active=True
+        )
+        # One non-clearing lock then a 2-line clear matching signature[0].
+        board = _MetaBoard([_LineMeta(0), _LineMeta(2)])
+        self.assertEqual(_remaining_target(board, state), ((2,), 2))
+
+    def test_remaining_target_none_when_locks_exhausted(self):
+        from ttr.agent.blitz.recovery import _CommitmentState, _remaining_target
+
+        state = _CommitmentState(
+            signature=(4,), max_locks=2, start_lock_count=0, active=True
+        )
+        board = _MetaBoard([_LineMeta(0), _LineMeta(0)])  # used all max_locks
+        self.assertIsNone(_remaining_target(board, state))
+
+    def test_remaining_target_none_on_signature_mismatch(self):
+        from ttr.agent.blitz.recovery import _CommitmentState, _remaining_target
+
+        state = _CommitmentState(
+            signature=(4,), max_locks=4, start_lock_count=0, active=True
+        )
+        board = _MetaBoard([_LineMeta(2)])  # cleared 2 but signature wanted 4
+        self.assertIsNone(_remaining_target(board, state))
 
 
 if __name__ == "__main__":

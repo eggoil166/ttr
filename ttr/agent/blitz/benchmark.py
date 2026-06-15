@@ -417,8 +417,10 @@ def evaluate_recovery_seed(
             current_streak += 1
             longest_streak = max(longest_streak, current_streak)
             in_cycle = False
-        elif metadata.lines_cleared == 0 and decision.source.startswith("bridge"):
-            current_streak = 0  # a bridge breaks the consecutive-PC run
+        elif not decision.source.startswith("pc"):
+            # Any non-PC piece (bridge or fallback) breaks the consecutive-PC
+            # run; "pc"-source setup pieces within a PC attempt do not.
+            current_streak = 0
 
     wall_seconds = perf_counter() - run_started
     bag_pc_fraction = pc_count / cycles if cycles else 0.0

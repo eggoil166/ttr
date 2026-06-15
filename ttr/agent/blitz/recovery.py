@@ -85,8 +85,9 @@ class RecoveryPolicy:
     """Stateful recovery-setup policy: PC -> bridge -> safe stack.
 
     Hooks are injectable for testing; ``None`` means "use the real default",
-    wired in :meth:`with_defaults`. The policy keeps only PC-chain commitment
-    state between calls and resets it on an all-clear.
+    wired in :meth:`with_defaults`. PC-chain commitment state lives in the
+    ``_CommitmentState`` closed over by the default hooks (reset on all-clear /
+    empty board); the policy object itself is otherwise stateless.
     """
 
     def __init__(
@@ -103,7 +104,6 @@ class RecoveryPolicy:
         self._bridge_hook = bridge_hook
         self._fallback_hook = fallback_hook
         self._landing_fn = landing_fn or _default_landing
-        self._committed = False
 
     @classmethod
     def with_defaults(cls, config: RecoveryConfig | None = None) -> "RecoveryPolicy":
@@ -124,7 +124,6 @@ class RecoveryPolicy:
         if self._pc_hook is not None:
             pc = self._pc_hook(board, score_state)
             if pc is not None:
-                self._committed = True
                 return self._decision(board, pc.lock, "pc", _pc_plan(pc))
 
         # 2. Else play one coverage-ranked bridge piece.
@@ -143,23 +142,22 @@ class RecoveryPolicy:
         return None
 
     def _decision(self, board, lock, source, pc_plan) -> RecoveryDecision:
-        if _locked_all_clear(lock):
-            self._committed = False
+        # Summarize the landing (post-lock board) so the Phase-2 value_fn sees
+        # the state the move produces. Fall back to the pre-decision board only
+        # when the lock carries no board (test fakes).
+        landing_board = getattr(lock, "board", None)
+        if landing_board is None:
+            landing_board = board
         return RecoveryDecision(
             lock=lock,
             source=source,
             pc_plan=pc_plan,
-            landing=self._landing_fn(board),
+            landing=self._landing_fn(landing_board),
         )
 
 
 def _pc_plan(pc):
     return getattr(pc, "pc_plan", None)
-
-
-def _locked_all_clear(lock) -> bool:
-    metadata = getattr(getattr(lock, "board", None), "lock_metadata", None)
-    return bool(metadata) and metadata[-1].all_clear
 
 
 def _default_landing(board) -> RecoveryLanding:
