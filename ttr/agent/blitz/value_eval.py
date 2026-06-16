@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ttr.board import BOARD_COLS, BOARD_ROWS
+from ..heuristic import col_height
+from ..placer import Grid
+
+
+@dataclass(frozen=True)
+class ValueWeights:
+    """Cold-Clear-seeded feature weights, retargeted to BLITZ score. Tunable."""
+
+    # Board quality (penalties are negative).
+    height: float = -39.0
+    top_half: float = -150.0
+    top_quarter: float = -511.0
+    bumpiness: float = -24.0
+    bumpiness_sq: float = -7.0
+    row_transitions: float = -5.0
+    cavity_cells: float = -173.0
+    cavity_cells_sq: float = -3.0
+    overhang_cells: float = -34.0
+    covered_cells: float = -17.0
+    well_depth: float = 57.0
+    max_well_depth: int = 17
+    back_to_back: float = 52.0
+
+    # Clear rewards (transient).
+    clear1: float = -143.0
+    clear2: float = -100.0
+    clear3: float = -58.0
+    clear4: float = 390.0
+    tspin1: float = 121.0
+    tspin2: float = 410.0
+    tspin3: float = 602.0
+    mini_tspin1: float = -158.0
+    mini_tspin2: float = -93.0
+    perfect_clear: float = 999.0
+    b2b_clear: float = 104.0
+
+    # PC-able / clean-board bias (reward, positive).
+    pc_proximity: float = 6.0
+
+
+def choose_well(grid: Grid) -> int:
+    """The dynamic well = the shortest column (lowest index on a tie)."""
+    best_col = 0
+    best_height = col_height(grid, 0)
+    for col in range(1, BOARD_COLS):
+        height = col_height(grid, col)
+        if height < best_height:
+            best_height = height
+            best_col = col
+    return best_col
+
+
+def tiered_height_penalty(max_h: int, weights: ValueWeights) -> float:
+    penalty = weights.height * max_h
+    if max_h > 10:
+        penalty += weights.top_half * (max_h - 10)
+    if max_h > 15:
+        penalty += weights.top_quarter * (max_h - 15)
+    return penalty
