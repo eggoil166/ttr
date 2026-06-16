@@ -126,7 +126,8 @@ Pure functions over a grid / `LegalLock`. No search, no I/O.
 
 ### 2. `ttr/agent/blitz/value_policy.py` — the controller
 - **`ValueConfig`** (frozen dataclass): `weights: ValueWeights`, `beam_depth`,
-  `beam_width`, `well_col` (or dynamic-well flag), `allow_hold`, `handling`.
+  `beam_width`, `dynamic_well: bool = True` (and a `well_col` override used only
+  when `dynamic_well` is False), `allow_hold`, `handling`.
 - **`choose_value_lock(board, *, score_state, config) -> LegalLock | None`**: a
   receding-horizon beam over current + preview (+ hold) reusing the `search.py`
   pattern and `cached_legal_locks`, scoring terminal boards with `eval_value`
@@ -184,9 +185,11 @@ Recorded via `run_recovery_benchmark` + `format_recovery_report` on 10–15 seed
   (genuine top-out), already handled by the session loop.
 - **Hold/empty queue:** the beam handles hold via `cached_legal_locks(allow_hold)`;
   near queue end, depth is clamped to available pieces.
-- **Well column:** start with a fixed well (`well_col` default, e.g. 9) like the
-  existing heuristics; a dynamic-well option (shortest column, Cold-Clear-style)
-  is a tunable follow-on within Spec 1 if fixed-well underperforms.
+- **Well column:** default is a **dynamic well** (shortest column per board,
+  Cold-Clear-style) — `dynamic_well=True`. The per-board well is chosen before
+  evaluating well-dependent features (`well_depth`, bumpiness over non-well
+  columns, T-slot patterns). A fixed-well override (`dynamic_well=False`,
+  `well_col`) is retained for A/B comparison and tests.
 - **Spin detection trust:** spin *execution* uses the existing lock-time
   `spin_kind` (authoritative). T-slot *setup* detection is heuristic; false
   positives only mis-rank candidates, never produce illegal moves.
