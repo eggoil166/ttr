@@ -67,3 +67,31 @@ class HoleTaxonomyTest(unittest.TestCase):
             grid[BOARD_ROWS - 1][col] = True
         expected_empty_rows = (BOARD_ROWS - 1) * 2
         self.assertEqual(row_transitions(grid), expected_empty_rows)
+
+
+from ttr.agent.blitz.value_eval import board_quality
+
+
+class BoardQualityTest(unittest.TestCase):
+    def test_clean_low_board_beats_holey_board(self):
+        weights = ValueWeights()
+        clean = empty_grid()
+        for col in range(BOARD_COLS - 1):
+            clean[BOARD_ROWS - 1][col] = True
+        holey = empty_grid()
+        for col in range(BOARD_COLS - 1):
+            holey[BOARD_ROWS - 1][col] = True
+        holey[BOARD_ROWS - 2][0] = True
+        holey[BOARD_ROWS - 3][0] = True
+        holey[BOARD_ROWS - 1][0] = False
+        self.assertGreater(
+            board_quality(clean, weights=weights),
+            board_quality(holey, weights=weights),
+        )
+
+    def test_b2b_active_adds_bonus(self):
+        weights = ValueWeights()
+        grid = empty_grid()
+        without = board_quality(grid, weights=weights, b2b_active=False)
+        with_b2b = board_quality(grid, weights=weights, b2b_active=True)
+        self.assertEqual(with_b2b - without, weights.back_to_back)

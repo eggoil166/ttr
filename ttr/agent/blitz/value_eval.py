@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ttr.board import BOARD_COLS, BOARD_ROWS
-from ..heuristic import col_height
+from ..heuristic import col_height, max_height, surface_bumpiness, well_depth
 from ..placer import Grid
 
 
@@ -110,3 +110,30 @@ def row_transitions(grid: Grid) -> int:
         if not prev:
             total += 1
     return total
+
+
+def board_quality(
+    grid: Grid,
+    *,
+    weights: ValueWeights,
+    well: int | None = None,
+    b2b_active: bool = False,
+) -> float:
+    if well is None:
+        well = choose_well(grid)
+    bump = surface_bumpiness(grid, well)
+    depth = min(well_depth(grid, well), weights.max_well_depth)
+    quality = (
+        tiered_height_penalty(max_height(grid), weights)
+        + weights.bumpiness * bump
+        + weights.bumpiness_sq * bump * bump
+        + weights.row_transitions * row_transitions(grid)
+        + weights.cavity_cells * cavity_cells(grid)
+        + weights.cavity_cells_sq * cavity_cells(grid) ** 2
+        + weights.overhang_cells * overhang_cells(grid)
+        + weights.covered_cells * covered_cells(grid)
+        + weights.well_depth * depth
+    )
+    if b2b_active:
+        quality += weights.back_to_back
+    return quality
