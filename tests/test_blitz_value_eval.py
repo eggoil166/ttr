@@ -160,3 +160,62 @@ class TslotTest(unittest.TestCase):
     def test_tslot_reward_positive_when_present(self):
         weights = ValueWeights()
         self.assertGreater(tslot_reward(self._tsd_grid(), weights=weights), 0.0)
+
+
+from ttr.agent.blitz.value_eval import eval_value, pc_proximity, state_value
+
+
+class _FakeMeta:
+    def __init__(self, lines_cleared, spin_kind, all_clear):
+        self.lines_cleared = lines_cleared
+        self.spin_kind = spin_kind
+        self.all_clear = all_clear
+
+
+class _FakeLockBoard:
+    def __init__(self, meta):
+        self.lock_metadata = [meta]
+
+
+class _FakeLock:
+    def __init__(self, grid, lines_cleared, spin_kind=SpinKind.NONE, all_clear=False):
+        self.new_grid = grid
+        self.lines_cleared = lines_cleared
+        self.board = _FakeLockBoard(_FakeMeta(lines_cleared, spin_kind, all_clear))
+
+
+class StateAndEvalTest(unittest.TestCase):
+    def test_pc_proximity_rewards_low_clean_board(self):
+        weights = ValueWeights()
+        empty = empty_grid()
+        tall = empty_grid()
+        for r in range(BOARD_ROWS - 6, BOARD_ROWS):
+            tall[r][0] = True
+        self.assertGreater(
+            pc_proximity(empty, weights=weights), pc_proximity(tall, weights=weights)
+        )
+
+    def test_eval_value_prefers_tetris_over_single(self):
+        weights = ValueWeights()
+        grid = empty_grid()
+        for col in range(BOARD_COLS - 1):
+            grid[BOARD_ROWS - 1][col] = True
+        tetris = _FakeLock(grid, 4)
+        single = _FakeLock(grid, 1)
+        self.assertGreater(
+            eval_value(tetris, b2b_active=False, weights=weights),
+            eval_value(single, b2b_active=False, weights=weights),
+        )
+
+    def test_state_value_is_board_quality_plus_terms(self):
+        weights = ValueWeights()
+        grid = empty_grid()
+        well = choose_well(grid)
+        expected = (
+            board_quality(grid, weights=weights, well=well, b2b_active=False)
+            + tslot_reward(grid, weights=weights)
+            + pc_proximity(grid, weights=weights)
+        )
+        self.assertAlmostEqual(
+            state_value(grid, weights=weights, well=well, b2b_active=False), expected
+        )

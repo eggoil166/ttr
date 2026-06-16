@@ -199,3 +199,45 @@ def count_tslots(grid: Grid) -> int:
 
 def tslot_reward(grid: Grid, *, weights: ValueWeights) -> float:
     return weights.tslot_ready * count_tslots(grid)
+
+
+def pc_proximity(grid: Grid, *, weights: ValueWeights) -> float:
+    if covered_cells(grid) > 0:
+        return 0.0
+    return weights.pc_proximity * max(0, 4 - max_height(grid))
+
+
+def state_value(
+    grid: Grid,
+    *,
+    weights: ValueWeights,
+    well: int | None = None,
+    b2b_active: bool = False,
+) -> float:
+    if well is None:
+        well = choose_well(grid)
+    return (
+        board_quality(grid, weights=weights, well=well, b2b_active=b2b_active)
+        + tslot_reward(grid, weights=weights)
+        + pc_proximity(grid, weights=weights)
+    )
+
+
+def eval_value(
+    lock,
+    *,
+    b2b_active: bool,
+    weights: ValueWeights,
+    well: int | None = None,
+) -> float:
+    metadata = lock.board.lock_metadata[-1]
+    reward = clear_reward(
+        lock.lines_cleared,
+        metadata.spin_kind,
+        metadata.all_clear,
+        b2b_active=b2b_active,
+        weights=weights,
+    )
+    return reward + state_value(
+        lock.new_grid, weights=weights, well=well, b2b_active=b2b_active
+    )
