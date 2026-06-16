@@ -5,9 +5,8 @@ from dataclasses import dataclass
 
 from ..cost import DEFAULT_HANDLING, HandlingProfile
 from ..input_planner import LegalLock
-from ..search import beam_search_40l_any
-from .fast import choose_fast_blitz_lock
 from .pc_solver import PerfectClearPlan
+from .value_policy import ValueConfig, choose_value_lock
 from .rust_core import (
     DEFAULT_RUST_PC_SIGNATURES,
     choose_rust_pc_bridge_lock,
@@ -72,6 +71,8 @@ class RecoveryConfig:
     handling: HandlingProfile = DEFAULT_HANDLING
     # Phase-2 seam: re-rank landings by value when set. Unused in Phase 1.
     value_fn: Callable[[RecoveryLanding], float] | None = None
+    value_config: "ValueConfig | None" = None
+    disable_pc: bool = False  # measurement aid: skip the PC primary path (stage a)
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -112,7 +113,7 @@ class RecoveryPolicy:
         return cls(
             config=config,
             pc_hook=lambda board, score_state: _default_pc_hook(board, config, state),
-            bridge_hook=lambda board: _default_bridge_hook(board, config),
+            bridge_hook=None,
             fallback_hook=lambda board, score_state: _default_fallback_hook(
                 board, config, score_state
             ),
@@ -180,6 +181,8 @@ def _occupied_cell_count(board) -> int:
 
 
 def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
+    if config.disable_pc:
+        return None
     at_empty = _occupied_cell_count(board) == 0
     if at_empty:
         state.active = False
@@ -256,22 +259,10 @@ def _default_bridge_hook(board, config: RecoveryConfig):
 
 
 def _default_fallback_hook(board, config: RecoveryConfig, score_state):
-    visible = visible_player_board(board, preview_pieces=config.preview_pieces)
-    fast = choose_fast_blitz_lock(
-        visible,
-        score_state=score_state,
-        allow_hold=config.allow_hold,
-        handling=config.handling,
+    value_config = config.value_config or ValueConfig(
+        allow_hold=config.allow_hold, handling=config.handling
     )
-    if fast is not None:
-        return fast
-    return beam_search_40l_any(
-        visible,
-        depth=config.fallback_depth,
-        width=config.fallback_width,
-        allow_hold=config.allow_hold,
-        handling=config.handling,
-    )
+    return choose_value_lock(board, score_state=score_state, config=value_config)
 
 
 def _parse_signature(value: str) -> tuple[int, ...]:

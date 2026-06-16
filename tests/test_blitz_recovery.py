@@ -265,5 +265,33 @@ class CommitmentLogicTest(unittest.TestCase):
         self.assertIsNone(_remaining_target(board, state))
 
 
+class RecoveryValueFallbackTest(unittest.TestCase):
+    """The default recovery policy uses the value controller as its fallback."""
+
+    def test_fallback_survives_many_pieces_without_topping_out(self):
+        from ttr.agent.blitz.recovery import RecoveryConfig, RecoveryPolicy
+        from ttr.agent.blitz.value_policy import ValueConfig
+        from ttr.agent.cost import replay_inputs
+
+        # Disable PC so we exercise the value fallback directly; small beam = fast.
+        config = RecoveryConfig(
+            disable_pc=True,
+            value_config=ValueConfig(beam_depth=2, beam_width=10),
+        )
+        policy = RecoveryPolicy.with_defaults(config)
+
+        board = Board(generate_sequence(2024, 120))
+        placed = 0
+        for _ in range(40):
+            decision = policy.choose(board, score_state=None)
+            self.assertIsNotNone(decision)
+            self.assertEqual(decision.source, "fallback")
+            board = replay_inputs(board, decision.inputs)
+            placed += 1
+            if board.current is None:
+                break
+        self.assertGreaterEqual(placed, 40)
+
+
 if __name__ == "__main__":
     unittest.main()
