@@ -62,3 +62,51 @@ def tiered_height_penalty(max_h: int, weights: ValueWeights) -> float:
     if max_h > 15:
         penalty += weights.top_quarter * (max_h - 15)
     return penalty
+
+
+def covered_cells(grid: Grid) -> int:
+    total = 0
+    for col in range(BOARD_COLS):
+        empty_below = False
+        for row in range(BOARD_ROWS - 1, -1, -1):
+            if grid[row][col]:
+                if empty_below:
+                    total += 1
+            else:
+                empty_below = True
+    return total
+
+
+def cavity_cells(grid: Grid) -> int:
+    total = 0
+    for col in range(BOARD_COLS):
+        for row in range(1, BOARD_ROWS):
+            if not grid[row][col] and grid[row - 1][col]:
+                total += 1
+    return total
+
+
+def overhang_cells(grid: Grid) -> int:
+    total = 0
+    for col in range(BOARD_COLS):
+        seen_filled = False
+        for row in range(BOARD_ROWS):
+            if grid[row][col]:
+                seen_filled = True
+            elif seen_filled and not grid[row - 1][col]:
+                total += 1
+    return total
+
+
+def row_transitions(grid: Grid) -> int:
+    total = 0
+    for row in range(BOARD_ROWS):
+        prev = True
+        for col in range(BOARD_COLS):
+            cell = grid[row][col]
+            if cell != prev:
+                total += 1
+            prev = cell
+        if not prev:
+            total += 1
+    return total
