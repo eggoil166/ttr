@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ttr.board import BOARD_COLS, BOARD_ROWS
+from ttr.board import BOARD_COLS, BOARD_ROWS, SpinKind
+from ..blitz_score import is_difficult_clear
 from ..heuristic import col_height, max_height, surface_bumpiness, well_depth
 from ..placer import Grid
 
@@ -137,3 +138,35 @@ def board_quality(
     if b2b_active:
         quality += weights.back_to_back
     return quality
+
+
+def clear_reward(
+    lines_cleared: int,
+    spin_kind: "SpinKind",
+    all_clear: bool,
+    *,
+    b2b_active: bool,
+    weights: ValueWeights,
+) -> float:
+    if lines_cleared <= 0:
+        return 0.0
+    if all_clear:
+        return weights.perfect_clear
+    if spin_kind is SpinKind.FULL:
+        reward = {1: weights.tspin1, 2: weights.tspin2, 3: weights.tspin3}.get(
+            lines_cleared, weights.tspin3
+        )
+    elif spin_kind is SpinKind.MINI:
+        reward = {1: weights.mini_tspin1, 2: weights.mini_tspin2}.get(
+            lines_cleared, weights.mini_tspin2
+        )
+    else:
+        reward = {
+            1: weights.clear1,
+            2: weights.clear2,
+            3: weights.clear3,
+            4: weights.clear4,
+        }.get(lines_cleared, weights.clear4)
+    if b2b_active and is_difficult_clear(lines_cleared, spin_kind):
+        reward += weights.b2b_clear
+    return reward

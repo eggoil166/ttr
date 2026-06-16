@@ -95,3 +95,39 @@ class BoardQualityTest(unittest.TestCase):
         without = board_quality(grid, weights=weights, b2b_active=False)
         with_b2b = board_quality(grid, weights=weights, b2b_active=True)
         self.assertEqual(with_b2b - without, weights.back_to_back)
+
+
+from ttr.board import SpinKind
+from ttr.agent.blitz.value_eval import clear_reward
+
+
+class ClearRewardTest(unittest.TestCase):
+    def setUp(self):
+        self.w = ValueWeights()
+
+    def test_tetris_beats_single_and_double(self):
+        tetris = clear_reward(4, SpinKind.NONE, False, b2b_active=False, weights=self.w)
+        single = clear_reward(1, SpinKind.NONE, False, b2b_active=False, weights=self.w)
+        double = clear_reward(2, SpinKind.NONE, False, b2b_active=False, weights=self.w)
+        self.assertGreater(tetris, single)
+        self.assertGreater(tetris, double)
+        self.assertLess(single, 0)
+
+    def test_tsd_rewarded_highly(self):
+        tsd = clear_reward(2, SpinKind.FULL, False, b2b_active=False, weights=self.w)
+        self.assertEqual(tsd, self.w.tspin2)
+        self.assertGreater(tsd, self.w.clear4)
+
+    def test_perfect_clear_dominates(self):
+        pc = clear_reward(4, SpinKind.NONE, True, b2b_active=False, weights=self.w)
+        self.assertGreaterEqual(pc, self.w.perfect_clear)
+
+    def test_b2b_bonus_added_for_difficult_clear(self):
+        no_b2b = clear_reward(4, SpinKind.NONE, False, b2b_active=False, weights=self.w)
+        with_b2b = clear_reward(4, SpinKind.NONE, False, b2b_active=True, weights=self.w)
+        self.assertEqual(with_b2b - no_b2b, self.w.b2b_clear)
+
+    def test_no_clear_is_zero(self):
+        self.assertEqual(
+            clear_reward(0, SpinKind.NONE, False, b2b_active=True, weights=self.w), 0.0
+        )
