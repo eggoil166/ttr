@@ -26,6 +26,7 @@ class ValueWeights:
     well_depth: float = 57.0
     max_well_depth: int = 17
     back_to_back: float = 52.0
+    tslot_ready: float = 148.0
 
     # Clear rewards (transient).
     clear1: float = -143.0
@@ -170,3 +171,31 @@ def clear_reward(
     if b2b_active and is_difficult_clear(lines_cleared, spin_kind):
         reward += weights.b2b_clear
     return reward
+
+
+def _filled(grid: Grid, row: int, col: int) -> bool:
+    if row < 0 or row >= BOARD_ROWS or col < 0 or col >= BOARD_COLS:
+        return True  # out-of-bounds = wall
+    return grid[row][col]
+
+
+def count_tslots(grid: Grid) -> int:
+    """Count ready 'sky' TSD slots (a one-sided overhang T-notch)."""
+    total = 0
+    for row in range(1, BOARD_ROWS):
+        for col in range(1, BOARD_COLS - 1):
+            if grid[row][col]:
+                continue
+            if grid[row - 1][col]:
+                continue
+            if not (_filled(grid, row, col - 1) and _filled(grid, row, col + 1)):
+                continue
+            left_over = _filled(grid, row - 1, col - 1)
+            right_over = _filled(grid, row - 1, col + 1)
+            if left_over != right_over:
+                total += 1
+    return total
+
+
+def tslot_reward(grid: Grid, *, weights: ValueWeights) -> float:
+    return weights.tslot_ready * count_tslots(grid)

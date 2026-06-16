@@ -131,3 +131,32 @@ class ClearRewardTest(unittest.TestCase):
         self.assertEqual(
             clear_reward(0, SpinKind.NONE, False, b2b_active=True, weights=self.w), 0.0
         )
+
+
+from ttr.agent.blitz.value_eval import count_tslots, tslot_reward
+
+
+class TslotTest(unittest.TestCase):
+    def _tsd_grid(self):
+        grid = empty_grid()
+        b = BOARD_ROWS - 1
+        for col in range(BOARD_COLS):
+            if col != 4:
+                grid[b][col] = True
+        grid[b - 1][3] = True
+        grid[b - 1][5] = True
+        grid[b - 2][3] = True
+        return grid
+
+    def test_detects_a_ready_tsd_slot(self):
+        self.assertGreaterEqual(count_tslots(self._tsd_grid()), 1)
+
+    def test_flat_board_has_no_tslot(self):
+        grid = empty_grid()
+        for col in range(BOARD_COLS):
+            grid[BOARD_ROWS - 1][col] = True
+        self.assertEqual(count_tslots(grid), 0)
+
+    def test_tslot_reward_positive_when_present(self):
+        weights = ValueWeights()
+        self.assertGreater(tslot_reward(self._tsd_grid(), weights=weights), 0.0)
