@@ -323,5 +323,29 @@ class PcAbleGateTest(unittest.TestCase):
         self.assertTrue(_grid_is_pc_able(grid, _RC(pc_trigger_height=8)))
 
 
+class PcHookSourceLabelTest(unittest.TestCase):
+    def test_choose_uses_hook_result_source_when_present(self):
+        from ttr.agent.blitz.recovery import RecoveryPolicy, _PcHookResult
+
+        result = _PcHookResult(lock=_FakeLock2(("hardDrop",)), source="pc-reentry:7/12")
+        policy = RecoveryPolicy(
+            pc_hook=lambda board, score_state: result,
+            landing_fn=_landing,
+        )
+        decision = policy.choose(_FakeBoard(occupied_cells=8), score_state=None)
+        self.assertEqual(decision.source, "pc-reentry:7/12")
+        self.assertEqual(decision.inputs, ("hardDrop",))
+
+    def test_choose_defaults_source_to_pc_when_absent(self):
+        from ttr.agent.blitz.recovery import RecoveryPolicy
+
+        policy = RecoveryPolicy(
+            pc_hook=lambda board, score_state: _PcResult(("hardDrop",), "4", 1, 1, 4),
+            landing_fn=_landing,
+        )
+        decision = policy.choose(_FakeBoard(occupied_cells=8), score_state=None)
+        self.assertEqual(decision.source, "pc")
+
+
 if __name__ == "__main__":
     unittest.main()

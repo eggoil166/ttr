@@ -40,6 +40,15 @@ class RecoveryDecision:
 
 
 @dataclass(frozen=True)
+class _PcHookResult:
+    """A PC-hook result that carries its own source label (e.g. re-entry)."""
+
+    lock: object
+    source: str
+    pc_plan: object | None = None
+
+
+@dataclass(frozen=True)
 class RecoveryConfig:
     """Small, focused config for the recovery-setup policy.
 
@@ -130,7 +139,9 @@ class RecoveryPolicy:
         if self._pc_hook is not None:
             pc = self._pc_hook(board, score_state)
             if pc is not None:
-                return self._decision(board, pc.lock, "pc", _pc_plan(pc))
+                return self._decision(
+                    board, pc.lock, getattr(pc, "source", "pc"), _pc_plan(pc)
+                )
 
         # 2. Else play one coverage-ranked bridge piece.
         if self._bridge_hook is not None:
