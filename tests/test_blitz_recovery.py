@@ -293,5 +293,35 @@ class RecoveryValueFallbackTest(unittest.TestCase):
         self.assertGreaterEqual(placed, 40)
 
 
+from ttr.agent.placer import empty_grid
+from ttr.board import BOARD_COLS as _COLS, BOARD_ROWS as _ROWS
+from ttr.agent.blitz.recovery import RecoveryConfig as _RC, _grid_is_pc_able
+
+
+class PcAbleGateTest(unittest.TestCase):
+    def test_low_clean_board_is_pc_able(self):
+        grid = empty_grid()
+        for col in range(_COLS - 1):
+            grid[_ROWS - 1][col] = True
+        self.assertTrue(_grid_is_pc_able(grid, _RC()))
+
+    def test_tall_board_is_not_pc_able(self):
+        grid = empty_grid()
+        for r in range(_ROWS - 8, _ROWS):
+            grid[r][0] = True
+        self.assertFalse(_grid_is_pc_able(grid, _RC()))
+
+    def test_covered_hole_board_is_not_pc_able(self):
+        grid = empty_grid()
+        grid[_ROWS - 2][0] = True  # filled cell with empty beneath -> covered hole
+        self.assertFalse(_grid_is_pc_able(grid, _RC()))
+
+    def test_thresholds_are_configurable(self):
+        grid = empty_grid()
+        for r in range(_ROWS - 8, _ROWS):
+            grid[r][0] = True
+        self.assertTrue(_grid_is_pc_able(grid, _RC(pc_trigger_height=8)))
+
+
 if __name__ == "__main__":
     unittest.main()

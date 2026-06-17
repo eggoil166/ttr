@@ -4,8 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..cost import DEFAULT_HANDLING, HandlingProfile
+from ..heuristic import max_height
 from ..input_planner import LegalLock
+from ..placer import grid_from_board_grid
 from .pc_solver import PerfectClearPlan
+from .value_eval import covered_cells
 from .value_policy import ValueConfig, choose_value_lock
 from .rust_core import (
     DEFAULT_RUST_PC_SIGNATURES,
@@ -73,6 +76,8 @@ class RecoveryConfig:
     value_fn: Callable[[RecoveryLanding], float] | None = None
     value_config: "ValueConfig | None" = None
     disable_pc: bool = False  # measurement aid: skip the PC primary path (stage a)
+    pc_trigger_height: int = 6
+    pc_trigger_max_covered: int = 0
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -178,6 +183,19 @@ def _occupied_cell_count(board) -> int:
     from .pc_solver import occupied_cell_count
 
     return occupied_cell_count(visible_player_board(board))
+
+
+def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
+    """Cheap pre-filter: is the residue low + clean enough to attempt a PC?"""
+    return (
+        max_height(grid) <= config.pc_trigger_height
+        and covered_cells(grid) <= config.pc_trigger_max_covered
+    )
+
+
+def _board_is_pc_able(board, config: RecoveryConfig) -> bool:
+    visible = visible_player_board(board, preview_pieces=config.preview_pieces)
+    return _grid_is_pc_able(grid_from_board_grid(visible.grid), config)
 
 
 def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
