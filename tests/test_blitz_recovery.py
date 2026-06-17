@@ -347,5 +347,88 @@ class PcHookSourceLabelTest(unittest.TestCase):
         self.assertEqual(decision.source, "pc")
 
 
+import unittest.mock as _mock
+
+
+class _FakeBridgeCandidate:
+    def __init__(self, inputs, solved, tested):
+        self.lock = _FakeLock2(inputs)
+        self.solved_tails = solved
+        self.tested_tails = tested
+
+
+# Deterministic queue: first piece is I, so a flat hard-drop gives a non-empty,
+# height-1, hole-free board (S/Z would create a covered hole and not be PC-able).
+_PCABLE_QUEUE = ["I", "L", "J", "O", "T", "S", "Z"] * 5
+
+
+def _pcable_board():
+    from ttr.agent.cost import replay_inputs
+
+    return replay_inputs(Board(list(_PCABLE_QUEUE)), ("hardDrop",))
+
+
+class PcReentryHookTest(unittest.TestCase):
+    def test_reentry_fires_on_nonempty_pcable_board(self):
+        import ttr.agent.blitz.recovery as rec
+
+        board = _pcable_board()
+        self.assertGreater(rec._occupied_cell_count(board), 0)
+        self.assertTrue(rec._board_is_pc_able(board, rec.RecoveryConfig()))
+
+        state = rec._CommitmentState()
+        config = rec.RecoveryConfig()
+        fake = _FakeBridgeCandidate(("moveLeft", "hardDrop"), 7, 12)
+        with _mock.patch.object(rec, "choose_rust_pc_bridge_lock", return_value=fake):
+            result = rec._default_pc_hook(board, config, state)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.source, "pc-reentry:7/12")
+        self.assertEqual(result.lock.input_sequence, ("moveLeft", "hardDrop"))
+
+    def test_no_reentry_when_not_pcable(self):
+        import ttr.agent.blitz.recovery as rec
+
+        board = _pcable_board()
+        state = rec._CommitmentState()
+        config = rec.RecoveryConfig(pc_trigger_height=0)
+        with _mock.patch.object(rec, "choose_rust_pc_bridge_lock", return_value=None) as m:
+            result = rec._default_pc_hook(board, config, state)
+        self.assertIsNone(result)
+        m.assert_not_called()
+
+    def test_disable_pc_skips_reentry(self):
+        import ttr.agent.blitz.recovery as rec
+
+        board = _pcable_board()
+        state = rec._CommitmentState()
+        config = rec.RecoveryConfig(disable_pc=True)
+        with _mock.patch.object(rec, "choose_rust_pc_bridge_lock") as m:
+            result = rec._default_pc_hook(board, config, state)
+        self.assertIsNone(result)
+        m.assert_not_called()
+
+
+class PcReentryIntegrationTest(unittest.TestCase):
+    """Slow: real bridge solver on a PC-able board via with_defaults. ~seconds."""
+
+    def test_with_defaults_decides_on_a_pcable_board_without_error(self):
+        from ttr.agent.blitz.recovery import RecoveryConfig, RecoveryPolicy
+        from ttr.agent.blitz.value_policy import ValueConfig
+
+        config = RecoveryConfig(
+            pc_reentry_max_states=400,
+            bridge_unseen_length=3,
+            bridge_tail_limit=4,
+            value_config=ValueConfig(beam_depth=2, beam_width=10),
+        )
+        policy = RecoveryPolicy.with_defaults(config)
+        decision = policy.choose(_pcable_board(), score_state=None)
+        self.assertIsNotNone(decision)
+        self.assertIn(
+            decision.source.split(":", 1)[0], {"pc", "pc-reentry", "bridge", "fallback"}
+        )
+        self.assertTrue(decision.inputs)
+
+
 if __name__ == "__main__":
     unittest.main()

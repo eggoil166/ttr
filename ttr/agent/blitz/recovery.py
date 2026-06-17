@@ -87,6 +87,8 @@ class RecoveryConfig:
     disable_pc: bool = False  # measurement aid: skip the PC primary path (stage a)
     pc_trigger_height: int = 6
     pc_trigger_max_covered: int = 0
+    pc_reentry_bridge_locks: int = 2
+    pc_reentry_max_states: int = 2_000
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -237,31 +239,60 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             )
             if follow is not None:
                 return follow
-    if not at_empty:
+    if at_empty:
+        choice = choose_rust_pc_lock(
+            board,
+            preview_pieces=config.preview_pieces,
+            max_locks=config.pc_max_locks,
+            max_lines=config.pc_max_lines,
+            tail_limit=config.pc_tail_limit,
+            candidate_limit=config.pc_candidate_limit,
+            max_states=config.pc_max_states,
+            signatures=config.pc_signatures,
+            min_probability=config.pc_min_probability,
+            allow_exhausted=config.pc_allow_exhausted,
+            allow_hold=config.allow_hold,
+            handling=config.handling,
+        )
+        if choice is None:
+            return None
+        signature = _parse_signature(choice.candidate.signature)
+        if signature:
+            state.signature = signature
+            state.max_locks = choice.candidate.goal_locks
+            state.start_lock_count = len(board.lock_metadata)
+            state.active = True
+        return choice
+
+    # Non-empty: attempt a PC re-entry only when the residue is PC-able.
+    if not _board_is_pc_able(board, config):
         return None
-    choice = choose_rust_pc_lock(
+    candidate = choose_rust_pc_bridge_lock(
         board,
+        unseen_length=config.bridge_unseen_length,
+        continuation_limit=config.bridge_tail_limit,
+        first_candidate_limit=config.bridge_first_candidate_limit,
+        min_probability=config.bridge_min_probability,
+        max_bridge_locks=config.pc_reentry_bridge_locks,
+        bridge_beam_width=config.bridge_beam_width,
+        bridge_candidate_limit=config.bridge_candidate_limit,
+        bridge_check_limit=config.bridge_check_limit,
+        bridge_check_min_depth=config.bridge_check_min_depth,
         preview_pieces=config.preview_pieces,
-        max_locks=config.pc_max_locks,
-        max_lines=config.pc_max_lines,
-        tail_limit=config.pc_tail_limit,
-        candidate_limit=config.pc_candidate_limit,
-        max_states=config.pc_max_states,
+        pc_max_locks=config.pc_max_locks,
+        pc_max_lines=config.pc_max_lines,
+        pc_candidate_limit=config.pc_candidate_limit,
+        pc_max_states=config.pc_reentry_max_states,
         signatures=config.pc_signatures,
-        min_probability=config.pc_min_probability,
-        allow_exhausted=config.pc_allow_exhausted,
         allow_hold=config.allow_hold,
         handling=config.handling,
     )
-    if choice is None:
+    if candidate is None:
         return None
-    signature = _parse_signature(choice.candidate.signature)
-    if signature:
-        state.signature = signature
-        state.max_locks = choice.candidate.goal_locks
-        state.start_lock_count = len(board.lock_metadata)
-        state.active = True
-    return choice
+    return _PcHookResult(
+        lock=candidate.lock,
+        source=f"pc-reentry:{candidate.solved_tails}/{candidate.tested_tails}",
+    )
 
 
 def _default_bridge_hook(board, config: RecoveryConfig):
