@@ -430,5 +430,48 @@ class PcReentryIntegrationTest(unittest.TestCase):
         self.assertTrue(decision.inputs)
 
 
+class CommitQueueTest(unittest.TestCase):
+    def _two_real_locks(self):
+        from ttr.agent.input_planner import cached_legal_locks
+        from ttr.agent.cost import DEFAULT_HANDLING
+
+        board = _pcable_board()  # NON-empty (one flat piece), so at_empty won't clear
+        locks = cached_legal_locks(board, allow_hold=True, handling=DEFAULT_HANDLING)
+        return board, (locks[0], locks[1])
+
+    def test_emit_queued_emits_first_and_pops(self):
+        import ttr.agent.blitz.recovery as rec
+        board, (l0, l1) = self._two_real_locks()
+        state = rec._CommitmentState(queued=(l0, l1))
+        result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.source, "pc-reentry")
+        self.assertIs(result.lock, l0)
+        self.assertEqual(state.queued, (l1,))
+
+    def test_at_empty_clears_queue_and_cooldown(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+        empty = Board(list(_PCABLE_QUEUE))  # fresh board is empty
+        _b, (l0, l1) = self._two_real_locks()
+        state = rec._CommitmentState(queued=(l0, l1), cooldown=5, active=True)
+        with mock.patch.object(rec, "choose_rust_pc_lock", return_value=None):
+            rec._default_pc_hook(empty, rec.RecoveryConfig(), state)
+        self.assertEqual(state.queued, ())
+        self.assertEqual(state.cooldown, 0)
+
+    def test_stale_queued_lock_is_dropped(self):
+        import ttr.agent.blitz.recovery as rec
+        board = _pcable_board()  # non-empty, height 1
+
+        class _StaleLock:
+            input_sequence = ("moveLeft",)  # moves but never locks a piece
+
+        state = rec._CommitmentState(queued=(_StaleLock(),))
+        result = rec._default_pc_hook(board, rec.RecoveryConfig(pc_trigger_height=0), state)
+        self.assertEqual(state.queued, ())
+        self.assertIsNone(result)
+
+
 if __name__ == "__main__":
     unittest.main()

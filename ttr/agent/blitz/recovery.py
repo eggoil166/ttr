@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..cost import DEFAULT_HANDLING, HandlingProfile
+from ..cost import DEFAULT_HANDLING, HandlingProfile, replay_inputs
 from ..heuristic import max_height
 from ..input_planner import LegalLock
 from ..placer import grid_from_board_grid
@@ -15,6 +15,7 @@ from .rust_core import (
     choose_rust_pc_bridge_lock,
     choose_rust_pc_continuation_lock,
     choose_rust_pc_lock,
+    solve_rust_pc_bridge,
 )
 from .visibility import VISIBLE_PREVIEW_PIECES, visible_blitz_state, visible_player_board
 
@@ -190,6 +191,8 @@ class _CommitmentState:
     max_locks: int = 0
     start_lock_count: int = 0
     active: bool = False
+    queued: tuple = ()
+    cooldown: int = 0
 
 
 def _occupied_cell_count(board) -> int:
@@ -211,12 +214,29 @@ def _board_is_pc_able(board, config: RecoveryConfig) -> bool:
     return _grid_is_pc_able(grid_from_board_grid(visible.grid), config)
 
 
+def _emit_queued(board, state, config: RecoveryConfig):
+    """Emit the next committed re-entry lock, or drop a stale plan and return None."""
+    lock = state.queued[0]
+    probe = replay_inputs(board, lock.input_sequence, handling=config.handling)
+    if len(probe.lock_history) <= len(board.lock_history):
+        state.queued = ()  # stale plan; drop the whole commitment
+        return None
+    state.queued = state.queued[1:]
+    return _PcHookResult(lock=lock, source="pc-reentry")
+
+
 def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
     if config.disable_pc:
         return None
     at_empty = _occupied_cell_count(board) == 0
     if at_empty:
         state.active = False
+        state.queued = ()
+        state.cooldown = 0
+    if state.queued:
+        emitted = _emit_queued(board, state, config)
+        if emitted is not None:
+            return emitted
     # Continue an in-progress committed PC chain.
     if state.active:
         remaining = _remaining_target(board, state)
