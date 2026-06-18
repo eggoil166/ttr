@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..cost import DEFAULT_HANDLING, HandlingProfile, replay_inputs
 from ..heuristic import max_height
@@ -130,7 +130,7 @@ class RecoveryPolicy:
     def with_defaults(cls, config: RecoveryConfig | None = None) -> "RecoveryPolicy":
         config = config or RecoveryConfig()
         state = _CommitmentState()
-        return cls(
+        policy = cls(
             config=config,
             pc_hook=lambda board, score_state: _default_pc_hook(board, config, state),
             bridge_hook=None,
@@ -139,6 +139,8 @@ class RecoveryPolicy:
             ),
             landing_fn=_default_landing,
         )
+        policy._commitment_state = state
+        return policy
 
     def choose(self, board, *, score_state) -> RecoveryDecision | None:
         # 1. Attempt a PC (boundary or committed continuation).
@@ -163,6 +165,11 @@ class RecoveryPolicy:
                 return self._decision(board, lock, "fallback", None)
 
         return None
+
+    @property
+    def pc_funnel(self) -> "PcFunnel":
+        state = getattr(self, "_commitment_state", None)
+        return state.funnel if state is not None else PcFunnel()
 
     def _decision(self, board, lock, source, pc_plan) -> RecoveryDecision:
         # Summarize the landing (post-lock board) so the Phase-2 value_fn sees
@@ -189,6 +196,22 @@ def _default_landing(board) -> RecoveryLanding:
 
 
 @dataclass
+class PcFunnel:
+    """Per-game counters for the PC re-entry findability funnel."""
+
+    gate_height_covered: int = 0
+    gate_parity: int = 0
+    gate_piececount: int = 0
+    solve_attempt: int = 0
+    solve_success: int = 0
+    solve_fail: int = 0
+    cooldown_skip: int = 0
+
+    def items(self) -> tuple[tuple[str, int], ...]:
+        return tuple(sorted(vars(self).items()))
+
+
+@dataclass
 class _CommitmentState:
     signature: tuple[int, ...] = ()
     max_locks: int = 0
@@ -196,6 +219,7 @@ class _CommitmentState:
     active: bool = False
     queued: tuple = ()
     cooldown: int = 0
+    funnel: PcFunnel = field(default_factory=PcFunnel)
 
 
 def _occupied_cell_count(board) -> int:
@@ -210,6 +234,11 @@ def _available_pieces(config: RecoveryConfig) -> int:
 
 def _grid_occupied(grid) -> int:
     return sum(1 for row in grid for cell in row if cell)
+
+
+def _visible_grid(board, config: RecoveryConfig):
+    visible = visible_player_board(board, preview_pieces=config.preview_pieces)
+    return grid_from_board_grid(visible.grid)
 
 
 def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
@@ -228,8 +257,7 @@ def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
 
 
 def _board_is_pc_able(board, config: RecoveryConfig) -> bool:
-    visible = visible_player_board(board, preview_pieces=config.preview_pieces)
-    return _grid_is_pc_able(grid_from_board_grid(visible.grid), config)
+    return _grid_is_pc_able(_visible_grid(board, config), config)
 
 
 def _emit_queued(board, state, config: RecoveryConfig):
@@ -303,7 +331,25 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         return choice
 
     # Non-empty: attempt a COMMITTED PC re-entry when PC-able and off cooldown.
-    if _board_is_pc_able(board, config) and state.cooldown == 0:
+    grid = _visible_grid(board, config)
+    funnel = state.funnel
+    occ = _grid_occupied(grid)
+    mh = max_height(grid)
+    avail = _available_pieces(config)
+    height_covered_ok = (
+        mh <= config.pc_trigger_height
+        and covered_cells(grid) <= config.pc_trigger_max_covered
+    )
+    if height_covered_ok:
+        funnel.gate_height_covered += 1
+        parity_ok, piececount_ok = pc_funnel_levels(occ, mh, avail)
+        if parity_ok:
+            funnel.gate_parity += 1
+        if piececount_ok:
+            funnel.gate_piececount += 1
+    gate = height_covered_ok and pc_feasible(occ, mh, avail, config.pc_feasibility_mode)
+    if gate and state.cooldown == 0:
+        funnel.solve_attempt += 1
         result = solve_rust_pc_bridge(
             board,
             max_bridge_locks=config.pc_reentry_bridge_locks,
@@ -321,13 +367,17 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             handling=config.handling,
         )
         if result is not None:
+            funnel.solve_success += 1
             state.queued = tuple(result.bridge_locks) + tuple(result.pc_locks)
             emitted = _emit_queued(board, state, config)
             if emitted is not None:
                 return emitted
         else:
+            funnel.solve_fail += 1
             state.cooldown = config.pc_reentry_cooldown
             return None
+    elif gate and state.cooldown > 0:
+        funnel.cooldown_skip += 1
     if state.cooldown > 0:
         state.cooldown -= 1
     return None

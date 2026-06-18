@@ -496,5 +496,43 @@ class CommittedReentryTest(unittest.TestCase):
         self.assertEqual(state.cooldown, 2)     # decremented
 
 
+class PcFunnelTest(unittest.TestCase):
+    def test_funnel_records_levels_on_a_feasible_board(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+
+        board = _pcable_board()  # 4 cells: even + piece-count feasible
+        state = rec._CommitmentState()
+        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None):
+            rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+        f = state.funnel
+        self.assertEqual(f.gate_height_covered, 1)
+        self.assertEqual(f.gate_parity, 1)
+        self.assertEqual(f.gate_piececount, 1)
+        self.assertEqual(f.solve_attempt, 1)
+        self.assertEqual(f.solve_fail, 1)
+
+    def test_gate_fail_does_not_set_cooldown(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+
+        board = _pcable_board()
+        state = rec._CommitmentState()
+        with mock.patch.object(rec, "solve_rust_pc_bridge") as solve, mock.patch.object(
+            rec, "pc_feasible", return_value=False
+        ):
+            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+        self.assertIsNone(result)
+        self.assertEqual(state.cooldown, 0)
+        solve.assert_not_called()
+
+    def test_with_defaults_exposes_funnel(self):
+        from ttr.agent.blitz.recovery import RecoveryPolicy, PcFunnel
+
+        policy = RecoveryPolicy.with_defaults()
+        self.assertIsInstance(policy.pc_funnel, PcFunnel)
+        self.assertEqual(policy.pc_funnel.solve_attempt, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
