@@ -344,7 +344,8 @@ class PcParityGateTest(unittest.TestCase):
         grid = empty_grid()
         for r in range(_ROWS - 6, _ROWS):  # one column, 6 tall = 6 cells
             grid[r][0] = True
-        # Passes height(<=6)/covered(0) but needs >7 pieces to PC -> rejected.
+        # Passes height(<=6)/covered(0), but no clear-count L>=6 is reachable
+        # within the available pieces, so piece-count feasibility rejects it.
         self.assertFalse(_grid_is_pc_able(grid, _RC()))
         self.assertTrue(_grid_is_pc_able(grid, _RC(pc_feasibility_mode="off")))
 

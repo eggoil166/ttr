@@ -214,13 +214,14 @@ def _grid_occupied(grid) -> int:
 
 def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
     """Cheap pre-filter: low + clean AND parity/piece-count feasible."""
-    if max_height(grid) > config.pc_trigger_height:
+    height = max_height(grid)
+    if height > config.pc_trigger_height:
         return False
     if covered_cells(grid) > config.pc_trigger_max_covered:
         return False
     return pc_feasible(
         _grid_occupied(grid),
-        max_height(grid),
+        height,
         _available_pieces(config),
         config.pc_feasibility_mode,
     )
