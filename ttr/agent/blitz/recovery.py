@@ -10,6 +10,7 @@ from ..placer import grid_from_board_grid
 from .pc_solver import PerfectClearPlan
 from .value_eval import covered_cells
 from .value_policy import ValueConfig, choose_value_lock
+from .pc_feasibility import FeasibilityMode, pc_feasible, pc_funnel_levels
 from .rust_core import (
     DEFAULT_RUST_PC_SIGNATURES,
     choose_rust_pc_bridge_lock,
@@ -91,6 +92,7 @@ class RecoveryConfig:
     pc_reentry_bridge_locks: int = 2
     pc_reentry_max_states: int = 2_000
     pc_reentry_cooldown: int = 7
+    pc_feasibility_mode: str = FeasibilityMode.PARITY_PIECECOUNT
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -202,11 +204,25 @@ def _occupied_cell_count(board) -> int:
     return occupied_cell_count(visible_player_board(board))
 
 
+def _available_pieces(config: RecoveryConfig) -> int:
+    return config.preview_pieces + 1 + (1 if config.allow_hold else 0)
+
+
+def _grid_occupied(grid) -> int:
+    return sum(1 for row in grid for cell in row if cell)
+
+
 def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
-    """Cheap pre-filter: is the residue low + clean enough to attempt a PC?"""
-    return (
-        max_height(grid) <= config.pc_trigger_height
-        and covered_cells(grid) <= config.pc_trigger_max_covered
+    """Cheap pre-filter: low + clean AND parity/piece-count feasible."""
+    if max_height(grid) > config.pc_trigger_height:
+        return False
+    if covered_cells(grid) > config.pc_trigger_max_covered:
+        return False
+    return pc_feasible(
+        _grid_occupied(grid),
+        max_height(grid),
+        _available_pieces(config),
+        config.pc_feasibility_mode,
     )
 
 

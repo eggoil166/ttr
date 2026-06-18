@@ -299,28 +299,54 @@ from ttr.agent.blitz.recovery import RecoveryConfig as _RC, _grid_is_pc_able
 
 
 class PcAbleGateTest(unittest.TestCase):
+    # mode="off" isolates the height/covered dimension from the parity gate.
     def test_low_clean_board_is_pc_able(self):
         grid = empty_grid()
         for col in range(_COLS - 1):
             grid[_ROWS - 1][col] = True
-        self.assertTrue(_grid_is_pc_able(grid, _RC()))
+        self.assertTrue(_grid_is_pc_able(grid, _RC(pc_feasibility_mode="off")))
 
     def test_tall_board_is_not_pc_able(self):
         grid = empty_grid()
         for r in range(_ROWS - 8, _ROWS):
             grid[r][0] = True
-        self.assertFalse(_grid_is_pc_able(grid, _RC()))
+        self.assertFalse(_grid_is_pc_able(grid, _RC(pc_feasibility_mode="off")))
 
     def test_covered_hole_board_is_not_pc_able(self):
         grid = empty_grid()
-        grid[_ROWS - 2][0] = True  # filled cell with empty beneath -> covered hole
-        self.assertFalse(_grid_is_pc_able(grid, _RC()))
+        grid[_ROWS - 2][0] = True
+        self.assertFalse(_grid_is_pc_able(grid, _RC(pc_feasibility_mode="off")))
 
     def test_thresholds_are_configurable(self):
         grid = empty_grid()
         for r in range(_ROWS - 8, _ROWS):
             grid[r][0] = True
-        self.assertTrue(_grid_is_pc_able(grid, _RC(pc_trigger_height=8)))
+        self.assertTrue(
+            _grid_is_pc_able(grid, _RC(pc_trigger_height=8, pc_feasibility_mode="off"))
+        )
+
+
+class PcParityGateTest(unittest.TestCase):
+    def test_odd_occupied_board_rejected_by_default_mode(self):
+        grid = empty_grid()
+        for col in range(_COLS - 1):  # 9 cells = odd
+            grid[_ROWS - 1][col] = True
+        self.assertFalse(_grid_is_pc_able(grid, _RC()))  # default parity_piececount
+        self.assertTrue(_grid_is_pc_able(grid, _RC(pc_feasibility_mode="off")))
+
+    def test_even_feasible_board_accepted(self):
+        grid = empty_grid()
+        for col in range(8):  # 8 cells = even, completable in few pieces
+            grid[_ROWS - 1][col] = True
+        self.assertTrue(_grid_is_pc_able(grid, _RC()))
+
+    def test_too_tall_for_pieces_rejected_by_piececount(self):
+        grid = empty_grid()
+        for r in range(_ROWS - 6, _ROWS):  # one column, 6 tall = 6 cells
+            grid[r][0] = True
+        # Passes height(<=6)/covered(0) but needs >7 pieces to PC -> rejected.
+        self.assertFalse(_grid_is_pc_able(grid, _RC()))
+        self.assertTrue(_grid_is_pc_able(grid, _RC(pc_feasibility_mode="off")))
 
 
 class PcHookSourceLabelTest(unittest.TestCase):
