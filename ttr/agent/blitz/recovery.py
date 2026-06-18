@@ -90,6 +90,7 @@ class RecoveryConfig:
     pc_trigger_max_covered: int = 0
     pc_reentry_bridge_locks: int = 2
     pc_reentry_max_states: int = 2_000
+    pc_reentry_cooldown: int = 7
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -284,35 +285,35 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             state.active = True
         return choice
 
-    # Non-empty: attempt a PC re-entry only when the residue is PC-able.
-    if not _board_is_pc_able(board, config):
-        return None
-    candidate = choose_rust_pc_bridge_lock(
-        board,
-        unseen_length=config.bridge_unseen_length,
-        continuation_limit=config.bridge_tail_limit,
-        first_candidate_limit=config.bridge_first_candidate_limit,
-        min_probability=config.bridge_min_probability,
-        max_bridge_locks=config.pc_reentry_bridge_locks,
-        bridge_beam_width=config.bridge_beam_width,
-        bridge_candidate_limit=config.bridge_candidate_limit,
-        bridge_check_limit=config.bridge_check_limit,
-        bridge_check_min_depth=config.bridge_check_min_depth,
-        preview_pieces=config.preview_pieces,
-        pc_max_locks=config.pc_max_locks,
-        pc_max_lines=config.pc_max_lines,
-        pc_candidate_limit=config.pc_candidate_limit,
-        pc_max_states=config.pc_reentry_max_states,
-        signatures=config.pc_signatures,
-        allow_hold=config.allow_hold,
-        handling=config.handling,
-    )
-    if candidate is None:
-        return None
-    return _PcHookResult(
-        lock=candidate.lock,
-        source=f"pc-reentry:{candidate.solved_tails}/{candidate.tested_tails}",
-    )
+    # Non-empty: attempt a COMMITTED PC re-entry when PC-able and off cooldown.
+    if _board_is_pc_able(board, config) and state.cooldown == 0:
+        result = solve_rust_pc_bridge(
+            board,
+            max_bridge_locks=config.pc_reentry_bridge_locks,
+            bridge_beam_width=config.bridge_beam_width,
+            bridge_candidate_limit=config.bridge_candidate_limit,
+            bridge_check_limit=config.bridge_check_limit,
+            bridge_check_min_depth=config.bridge_check_min_depth,
+            preview_pieces=config.preview_pieces,
+            pc_max_locks=config.pc_max_locks,
+            pc_max_lines=config.pc_max_lines,
+            pc_candidate_limit=config.pc_candidate_limit,
+            pc_max_states=config.pc_reentry_max_states,
+            signatures=config.pc_signatures,
+            allow_hold=config.allow_hold,
+            handling=config.handling,
+        )
+        if result is not None:
+            state.queued = tuple(result.bridge_locks) + tuple(result.pc_locks)
+            emitted = _emit_queued(board, state, config)
+            if emitted is not None:
+                return emitted
+        else:
+            state.cooldown = config.pc_reentry_cooldown
+            return None
+    if state.cooldown > 0:
+        state.cooldown -= 1
+    return None
 
 
 def _default_bridge_hook(board, config: RecoveryConfig):

@@ -350,13 +350,6 @@ class PcHookSourceLabelTest(unittest.TestCase):
 import unittest.mock as _mock
 
 
-class _FakeBridgeCandidate:
-    def __init__(self, inputs, solved, tested):
-        self.lock = _FakeLock2(inputs)
-        self.solved_tails = solved
-        self.tested_tails = tested
-
-
 # Deterministic queue: first piece is I, so a flat hard-drop gives a non-empty,
 # height-1, hole-free board (S/Z would create a covered hole and not be PC-able).
 _PCABLE_QUEUE = ["I", "L", "J", "O", "T", "S", "Z"] * 5
@@ -366,46 +359,6 @@ def _pcable_board():
     from ttr.agent.cost import replay_inputs
 
     return replay_inputs(Board(list(_PCABLE_QUEUE)), ("hardDrop",))
-
-
-class PcReentryHookTest(unittest.TestCase):
-    def test_reentry_fires_on_nonempty_pcable_board(self):
-        import ttr.agent.blitz.recovery as rec
-
-        board = _pcable_board()
-        self.assertGreater(rec._occupied_cell_count(board), 0)
-        self.assertTrue(rec._board_is_pc_able(board, rec.RecoveryConfig()))
-
-        state = rec._CommitmentState()
-        config = rec.RecoveryConfig()
-        fake = _FakeBridgeCandidate(("moveLeft", "hardDrop"), 7, 12)
-        with _mock.patch.object(rec, "choose_rust_pc_bridge_lock", return_value=fake):
-            result = rec._default_pc_hook(board, config, state)
-        self.assertIsNotNone(result)
-        self.assertEqual(result.source, "pc-reentry:7/12")
-        self.assertEqual(result.lock.input_sequence, ("moveLeft", "hardDrop"))
-
-    def test_no_reentry_when_not_pcable(self):
-        import ttr.agent.blitz.recovery as rec
-
-        board = _pcable_board()
-        state = rec._CommitmentState()
-        config = rec.RecoveryConfig(pc_trigger_height=0)
-        with _mock.patch.object(rec, "choose_rust_pc_bridge_lock", return_value=None) as m:
-            result = rec._default_pc_hook(board, config, state)
-        self.assertIsNone(result)
-        m.assert_not_called()
-
-    def test_disable_pc_skips_reentry(self):
-        import ttr.agent.blitz.recovery as rec
-
-        board = _pcable_board()
-        state = rec._CommitmentState()
-        config = rec.RecoveryConfig(disable_pc=True)
-        with _mock.patch.object(rec, "choose_rust_pc_bridge_lock") as m:
-            result = rec._default_pc_hook(board, config, state)
-        self.assertIsNone(result)
-        m.assert_not_called()
 
 
 class PcReentryIntegrationTest(unittest.TestCase):
@@ -471,6 +424,49 @@ class CommitQueueTest(unittest.TestCase):
         result = rec._default_pc_hook(board, rec.RecoveryConfig(pc_trigger_height=0), state)
         self.assertEqual(state.queued, ())
         self.assertIsNone(result)
+
+
+class CommittedReentryTest(unittest.TestCase):
+    def _real_plan(self):
+        from ttr.agent.input_planner import cached_legal_locks
+        from ttr.agent.cost import DEFAULT_HANDLING
+        board = _pcable_board()  # non-empty, PC-able
+        locks = cached_legal_locks(board, allow_hold=True, handling=DEFAULT_HANDLING)
+        return board, locks[0], locks[1], locks[2]
+
+    def test_solve_commits_full_plan_and_emits_first(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+
+        board, l0, l1, l2 = self._real_plan()
+
+        class _Result:
+            bridge_locks = (l0,)
+            pc_locks = (l1, l2)
+
+        state = rec._CommitmentState()
+        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=_Result()):
+            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.source, "pc-reentry")
+        self.assertIs(result.lock, l0)
+        self.assertEqual(state.queued, (l1, l2))  # l0 emitted, rest committed
+
+    def test_failed_solve_sets_cooldown_and_skips_next_solve(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+
+        board = _pcable_board()
+        config = rec.RecoveryConfig(pc_reentry_cooldown=3)
+        state = rec._CommitmentState()
+        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None) as m:
+            r1 = rec._default_pc_hook(board, config, state)
+            self.assertIsNone(r1)
+            self.assertEqual(state.cooldown, 3)
+            r2 = rec._default_pc_hook(board, config, state)  # cooldown active
+            self.assertIsNone(r2)
+        self.assertEqual(m.call_count, 1)       # solver NOT called the 2nd time
+        self.assertEqual(state.cooldown, 2)     # decremented
 
 
 if __name__ == "__main__":
