@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .pc_feasibility import FeasibilityMode
 from .recovery import RecoveryConfig
 from .value_eval import ValueWeights
 from .value_policy import ValueConfig
@@ -30,6 +31,7 @@ class BlitzTuning:
     pc_reentry_bridge_locks: int = 2
     pc_reentry_max_states: int = 2_000
     pc_reentry_cooldown: int = 7
+    pc_feasibility_mode: str = FeasibilityMode.PARITY_PIECECOUNT
 
     def to_recovery_config(self) -> RecoveryConfig:
         weights = ValueWeights(
@@ -49,4 +51,5 @@ class BlitzTuning:
             pc_reentry_bridge_locks=self.pc_reentry_bridge_locks,
             pc_reentry_max_states=self.pc_reentry_max_states,
             pc_reentry_cooldown=self.pc_reentry_cooldown,
+            pc_feasibility_mode=self.pc_feasibility_mode,
         )

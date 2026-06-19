@@ -25,6 +25,12 @@ class BlitzTuningTest(unittest.TestCase):
         self.assertEqual(cfg.value_config.beam_depth, 2)
         self.assertEqual(cfg.value_config.weights.tslot_ready, 200.0)
 
+    def test_feasibility_mode_flows(self):
+        cfg = BlitzTuning().to_recovery_config()
+        self.assertEqual(cfg.pc_feasibility_mode, "parity_piececount")
+        cfg2 = BlitzTuning(pc_feasibility_mode="off").to_recovery_config()
+        self.assertEqual(cfg2.pc_feasibility_mode, "off")
+
 
 if __name__ == "__main__":
     unittest.main()
