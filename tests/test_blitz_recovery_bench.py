@@ -42,6 +42,10 @@ class RecoveryEvaluationTest(unittest.TestCase):
         self.assertGreaterEqual(evaluation.longest_pc_streak, 0)
         self.assertGreaterEqual(evaluation.bag_pc_fraction, 0.0)
         self.assertLessEqual(evaluation.bag_pc_fraction, 1.0)
+        self.assertIsInstance(evaluation.pc_funnel, tuple)
+        for name, count in evaluation.pc_funnel:
+            self.assertIsInstance(name, str)
+            self.assertIsInstance(count, int)
 
     def test_benchmark_aggregates_two_seeds(self):
         summary = run_recovery_benchmark(

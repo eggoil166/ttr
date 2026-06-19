@@ -352,6 +352,7 @@ class RecoverySeedEvaluation:
     bridge_overhead: float
     wall_seconds: float
     source_counts: tuple[tuple[str, int], ...]
+    pc_funnel: tuple[tuple[str, int], ...] = ()
 
     @property
     def score_per_frame(self) -> float:
@@ -437,6 +438,7 @@ def evaluate_recovery_seed(
         bridge_overhead=bridge_overhead,
         wall_seconds=wall_seconds,
         source_counts=tuple(sorted(sources.items())),
+        pc_funnel=policy.pc_funnel.items(),
     )
 
 
