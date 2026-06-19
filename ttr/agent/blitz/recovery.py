@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 from ..cost import DEFAULT_HANDLING, HandlingProfile, replay_inputs
 from ..heuristic import max_height
@@ -168,6 +168,8 @@ class RecoveryPolicy:
 
     @property
     def pc_funnel(self) -> "PcFunnel":
+        # Policies built without `with_defaults` (custom pc_hook) have no
+        # commitment state; return an empty funnel so introspection is safe.
         state = getattr(self, "_commitment_state", None)
         return state.funnel if state is not None else PcFunnel()
 
@@ -208,7 +210,8 @@ class PcFunnel:
     cooldown_skip: int = 0
 
     def items(self) -> tuple[tuple[str, int], ...]:
-        return tuple(sorted(vars(self).items()))
+        # Declaration order keeps the funnel readable in logs (gate -> solve).
+        return tuple((f.name, getattr(self, f.name)) for f in fields(self))
 
 
 @dataclass
@@ -334,20 +337,20 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
     grid = _visible_grid(board, config)
     funnel = state.funnel
     occ = _grid_occupied(grid)
-    mh = max_height(grid)
+    height = max_height(grid)
     avail = _available_pieces(config)
     height_covered_ok = (
-        mh <= config.pc_trigger_height
+        height <= config.pc_trigger_height
         and covered_cells(grid) <= config.pc_trigger_max_covered
     )
     if height_covered_ok:
         funnel.gate_height_covered += 1
-        parity_ok, piececount_ok = pc_funnel_levels(occ, mh, avail)
+        parity_ok, piececount_ok = pc_funnel_levels(occ, height, avail)
         if parity_ok:
             funnel.gate_parity += 1
         if piececount_ok:
             funnel.gate_piececount += 1
-    gate = height_covered_ok and pc_feasible(occ, mh, avail, config.pc_feasibility_mode)
+    gate = height_covered_ok and pc_feasible(occ, height, avail, config.pc_feasibility_mode)
     if gate and state.cooldown == 0:
         funnel.solve_attempt += 1
         result = solve_rust_pc_bridge(

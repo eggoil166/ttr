@@ -525,6 +525,7 @@ class PcFunnelTest(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(state.cooldown, 0)
         solve.assert_not_called()
+        self.assertEqual(state.funnel.solve_attempt, 0)
 
     def test_with_defaults_exposes_funnel(self):
         from ttr.agent.blitz.recovery import RecoveryPolicy, PcFunnel
