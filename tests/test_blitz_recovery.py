@@ -535,5 +535,30 @@ class PcFunnelTest(unittest.TestCase):
         self.assertEqual(policy.pc_funnel.solve_attempt, 0)
 
 
+class ReentryScaffoldTest(unittest.TestCase):
+    def test_config_has_reentry_knobs(self):
+        from ttr.agent.blitz.recovery import RecoveryConfig
+        c = RecoveryConfig()
+        self.assertAlmostEqual(c.pc_reentry_min_coverage, 0.95)
+        self.assertEqual(c.pc_reentry_unseen_length, 5)
+        self.assertEqual(c.pc_reentry_screen_tails, 24)
+        self.assertEqual(c.pc_reentry_max_lead, 4)
+
+    def test_funnel_has_reentry_counters(self):
+        from ttr.agent.blitz.recovery import PcFunnel
+        f = PcFunnel()
+        for name in ("screen_attempt", "guaranteed_commit", "lead_pieces",
+                     "reentry_complete", "reentry_bail"):
+            self.assertEqual(getattr(f, name), 0)
+        self.assertIn("guaranteed_commit", dict(f.items()))
+
+    def test_commitment_state_has_lead_fields(self):
+        from ttr.agent.blitz.recovery import _CommitmentState
+        s = _CommitmentState()
+        self.assertFalse(s.lead)
+        self.assertEqual(s.lead_count, 0)
+        self.assertFalse(s.reentry_in_progress)
+
+
 if __name__ == "__main__":
     unittest.main()

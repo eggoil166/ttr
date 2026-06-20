@@ -93,6 +93,10 @@ class RecoveryConfig:
     pc_reentry_max_states: int = 2_000
     pc_reentry_cooldown: int = 7
     pc_feasibility_mode: str = FeasibilityMode.PARITY_PIECECOUNT
+    pc_reentry_min_coverage: float = 0.95
+    pc_reentry_unseen_length: int = 5
+    pc_reentry_screen_tails: int = 24
+    pc_reentry_max_lead: int = 4
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -208,6 +212,11 @@ class PcFunnel:
     solve_success: int = 0
     solve_fail: int = 0
     cooldown_skip: int = 0
+    screen_attempt: int = 0
+    guaranteed_commit: int = 0
+    lead_pieces: int = 0
+    reentry_complete: int = 0
+    reentry_bail: int = 0
 
     def items(self) -> tuple[tuple[str, int], ...]:
         # Declaration order keeps the funnel readable in logs (gate -> solve).
@@ -222,6 +231,9 @@ class _CommitmentState:
     active: bool = False
     queued: tuple = ()
     cooldown: int = 0
+    lead: bool = False
+    lead_count: int = 0
+    reentry_in_progress: bool = False
     funnel: PcFunnel = field(default_factory=PcFunnel)
 
 
