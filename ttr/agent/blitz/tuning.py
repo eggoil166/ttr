@@ -32,6 +32,9 @@ class BlitzTuning:
     pc_reentry_max_states: int = 2_000
     pc_reentry_cooldown: int = 7
     pc_feasibility_mode: str = FeasibilityMode.PARITY_PIECECOUNT
+    pc_reentry_min_coverage: float = 0.95
+    pc_reentry_screen_tails: int = 24
+    pc_reentry_max_lead: int = 4
 
     def to_recovery_config(self) -> RecoveryConfig:
         weights = ValueWeights(
@@ -52,4 +55,7 @@ class BlitzTuning:
             pc_reentry_max_states=self.pc_reentry_max_states,
             pc_reentry_cooldown=self.pc_reentry_cooldown,
             pc_feasibility_mode=self.pc_feasibility_mode,
+            pc_reentry_min_coverage=self.pc_reentry_min_coverage,
+            pc_reentry_screen_tails=self.pc_reentry_screen_tails,
+            pc_reentry_max_lead=self.pc_reentry_max_lead,
         )
