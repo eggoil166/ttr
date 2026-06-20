@@ -453,86 +453,88 @@ class CommitQueueTest(unittest.TestCase):
         self.assertIsNone(result)
 
 
-class CommittedReentryTest(unittest.TestCase):
-    def _real_plan(self):
+class _FakeCand:
+    def __init__(self, lock, prob):
+        self.lock = lock
+        self.solved_probability = prob
+
+
+class ReentryTriggerTest(unittest.TestCase):
+    def _real_locks(self):
         from ttr.agent.input_planner import cached_legal_locks
         from ttr.agent.cost import DEFAULT_HANDLING
-        board = _pcable_board()  # non-empty, PC-able
+        board = _pcable_board()
         locks = cached_legal_locks(board, allow_hold=True, handling=DEFAULT_HANDLING)
         return board, locks[0], locks[1], locks[2]
 
-    def test_solve_commits_full_plan_and_emits_first(self):
+    def test_screen_commits_lead_and_emits_first(self):
         import ttr.agent.blitz.recovery as rec
         import unittest.mock as mock
-
-        board, l0, l1, l2 = self._real_plan()
-
-        class _Result:
-            bridge_locks = (l0,)
-            pc_locks = (l1, l2)
-
+        board, l0, _l1, _l2 = self._real_locks()
         state = rec._CommitmentState()
-        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=_Result()):
+        with mock.patch.object(
+            rec, "rank_rust_pc_bridge_locks", return_value=(_FakeCand(l0, 1.0),)
+        ):
             result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
         self.assertIsNotNone(result)
         self.assertEqual(result.source, "pc-reentry")
         self.assertIs(result.lock, l0)
-        self.assertEqual(state.queued, (l1, l2))  # l0 emitted, rest committed
+        self.assertTrue(state.lead)
+        self.assertEqual(state.lead_count, 1)
+        self.assertTrue(state.reentry_in_progress)
+        self.assertEqual(state.funnel.screen_attempt, 1)
+        self.assertEqual(state.funnel.guaranteed_commit, 1)
 
-    def test_failed_solve_sets_cooldown_and_skips_next_solve(self):
+    def test_low_coverage_screen_sets_cooldown_no_commit(self):
         import ttr.agent.blitz.recovery as rec
         import unittest.mock as mock
-
-        board = _pcable_board()
-        config = rec.RecoveryConfig(pc_reentry_cooldown=3)
+        board, l0, _l1, _l2 = self._real_locks()
         state = rec._CommitmentState()
-        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None) as m:
-            r1 = rec._default_pc_hook(board, config, state)
-            self.assertIsNone(r1)
-            self.assertEqual(state.cooldown, 3)
-            r2 = rec._default_pc_hook(board, config, state)  # cooldown active
-            self.assertIsNone(r2)
-        self.assertEqual(m.call_count, 1)       # solver NOT called the 2nd time
-        self.assertEqual(state.cooldown, 2)     # decremented
+        config = rec.RecoveryConfig(pc_reentry_cooldown=3)
+        with mock.patch.object(
+            rec, "rank_rust_pc_bridge_locks", return_value=(_FakeCand(l0, 0.5),)
+        ):
+            result = rec._default_pc_hook(board, config, state)
+        self.assertIsNone(result)
+        self.assertFalse(state.lead)
+        self.assertEqual(state.cooldown, 3)
+        self.assertEqual(state.funnel.screen_attempt, 1)
+        self.assertEqual(state.funnel.guaranteed_commit, 0)
 
 
 class PcFunnelTest(unittest.TestCase):
-    def test_funnel_records_levels_on_a_feasible_board(self):
+    def test_gate_fail_does_not_screen_or_set_cooldown(self):
         import ttr.agent.blitz.recovery as rec
         import unittest.mock as mock
+        board = _pcable_board()
+        state = rec._CommitmentState()
+        with mock.patch.object(rec, "rank_rust_pc_bridge_locks") as rank, \
+                mock.patch.object(rec, "pc_feasible", return_value=False):
+            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+        self.assertIsNone(result)
+        self.assertEqual(state.cooldown, 0)
+        rank.assert_not_called()
+        self.assertEqual(state.funnel.screen_attempt, 0)
 
+    def test_funnel_records_gate_levels_on_feasible_board(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
         board = _pcable_board()  # 4 cells: even + piece-count feasible
         state = rec._CommitmentState()
-        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None):
+        with mock.patch.object(rec, "rank_rust_pc_bridge_locks", return_value=()):
             rec._default_pc_hook(board, rec.RecoveryConfig(), state)
         f = state.funnel
         self.assertEqual(f.gate_height_covered, 1)
         self.assertEqual(f.gate_parity, 1)
         self.assertEqual(f.gate_piececount, 1)
-        self.assertEqual(f.solve_attempt, 1)
-        self.assertEqual(f.solve_fail, 1)
-
-    def test_gate_fail_does_not_set_cooldown(self):
-        import ttr.agent.blitz.recovery as rec
-        import unittest.mock as mock
-
-        board = _pcable_board()
-        state = rec._CommitmentState()
-        with mock.patch.object(rec, "solve_rust_pc_bridge") as solve, mock.patch.object(
-            rec, "pc_feasible", return_value=False
-        ):
-            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
-        self.assertIsNone(result)
-        self.assertEqual(state.cooldown, 0)
-        solve.assert_not_called()
-        self.assertEqual(state.funnel.solve_attempt, 0)
+        self.assertEqual(f.screen_attempt, 1)
+        self.assertEqual(f.guaranteed_commit, 0)
 
     def test_with_defaults_exposes_funnel(self):
         from ttr.agent.blitz.recovery import RecoveryPolicy, PcFunnel
-
         policy = RecoveryPolicy.with_defaults()
         self.assertIsInstance(policy.pc_funnel, PcFunnel)
-        self.assertEqual(policy.pc_funnel.solve_attempt, 0)
+        self.assertEqual(policy.pc_funnel.screen_attempt, 0)
 
 
 class ReentryScaffoldTest(unittest.TestCase):

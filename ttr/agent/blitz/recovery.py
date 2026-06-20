@@ -16,6 +16,7 @@ from .rust_core import (
     choose_rust_pc_bridge_lock,
     choose_rust_pc_continuation_lock,
     choose_rust_pc_lock,
+    rank_rust_pc_bridge_locks,
     solve_rust_pc_bridge,
 )
 from .visibility import VISIBLE_PREVIEW_PIECES, visible_blitz_state, visible_player_board
@@ -286,18 +287,111 @@ def _emit_queued(board, state, config: RecoveryConfig):
     return _PcHookResult(lock=lock, source="pc-reentry")
 
 
+def _rank_reentry(board, config: RecoveryConfig):
+    """Sampled belief screen; return the best candidate iff it clears the
+    coverage threshold (a near-guaranteed re-entry), else None."""
+    candidates = rank_rust_pc_bridge_locks(
+        board,
+        unseen_length=config.pc_reentry_unseen_length,
+        continuation_limit=config.pc_reentry_screen_tails,
+        first_candidate_limit=config.bridge_first_candidate_limit,
+        max_bridge_locks=config.pc_reentry_bridge_locks,
+        bridge_beam_width=config.bridge_beam_width,
+        bridge_candidate_limit=config.bridge_candidate_limit,
+        bridge_check_limit=config.bridge_check_limit,
+        bridge_check_min_depth=config.bridge_check_min_depth,
+        preview_pieces=config.preview_pieces,
+        pc_max_locks=config.pc_max_locks,
+        pc_max_lines=config.pc_max_lines,
+        pc_candidate_limit=config.pc_candidate_limit,
+        pc_max_states=config.pc_reentry_max_states,
+        signatures=config.pc_signatures,
+        allow_hold=config.allow_hold,
+        handling=config.handling,
+    )
+    if not candidates:
+        return None
+    best = candidates[0]
+    if best.solved_probability < config.pc_reentry_min_coverage:
+        return None
+    return best
+
+
+def _solve_reentry_finish(board, config: RecoveryConfig):
+    """The deterministic exact bridge+PC finish (same budget as before)."""
+    return solve_rust_pc_bridge(
+        board,
+        max_bridge_locks=config.pc_reentry_bridge_locks,
+        bridge_beam_width=config.bridge_beam_width,
+        bridge_candidate_limit=config.bridge_candidate_limit,
+        bridge_check_limit=config.bridge_check_limit,
+        bridge_check_min_depth=config.bridge_check_min_depth,
+        preview_pieces=config.preview_pieces,
+        pc_max_locks=config.pc_max_locks,
+        pc_max_lines=config.pc_max_lines,
+        pc_candidate_limit=config.pc_candidate_limit,
+        pc_max_states=config.pc_reentry_max_states,
+        signatures=config.pc_signatures,
+        allow_hold=config.allow_hold,
+        handling=config.handling,
+    )
+
+
+def _bail_lead(state: _CommitmentState, config: RecoveryConfig) -> None:
+    state.lead = False
+    state.lead_count = 0
+    state.reentry_in_progress = False
+    state.funnel.reentry_bail += 1
+    state.cooldown = config.pc_reentry_cooldown
+
+
+def _continue_lead(board, config: RecoveryConfig, state: _CommitmentState):
+    """Phase A: try the exact finish; else re-rank and emit a guaranteed lead
+    lock; else bail to value play."""
+    funnel = state.funnel
+    funnel.solve_attempt += 1
+    result = _solve_reentry_finish(board, config)
+    if result is not None:
+        funnel.solve_success += 1
+        state.lead = False
+        state.lead_count = 0
+        state.queued = tuple(result.bridge_locks) + tuple(result.pc_locks)
+        emitted = _emit_queued(board, state, config)
+        if emitted is not None:
+            return emitted
+        _bail_lead(state, config)  # plan went stale immediately
+        return None
+    funnel.solve_fail += 1
+    if state.lead_count >= config.pc_reentry_max_lead or not _board_is_pc_able(board, config):
+        _bail_lead(state, config)
+        return None
+    best = _rank_reentry(board, config)
+    if best is None:
+        _bail_lead(state, config)
+        return None
+    state.lead_count += 1
+    funnel.lead_pieces += 1
+    return _PcHookResult(lock=best.lock, source="pc-reentry")
+
+
 def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
     if config.disable_pc:
         return None
     at_empty = _occupied_cell_count(board) == 0
     if at_empty:
+        if state.reentry_in_progress:
+            state.funnel.reentry_complete += 1
         state.active = False
         state.queued = ()
         state.cooldown = 0
+        state.lead = False
+        state.lead_count = 0
+        state.reentry_in_progress = False
     if state.queued:
         emitted = _emit_queued(board, state, config)
         if emitted is not None:
             return emitted
+        state.reentry_in_progress = False
     # Continue an in-progress committed PC chain.
     if state.active:
         remaining = _remaining_target(board, state)
@@ -345,7 +439,11 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             state.active = True
         return choice
 
-    # Non-empty: attempt a COMMITTED PC re-entry when PC-able and off cooldown.
+    # Phase A: continue an in-progress belief-guaranteed re-entry.
+    if state.lead:
+        return _continue_lead(board, config, state)
+
+    # Non-empty: SCREEN for a belief-guaranteed re-entry when PC-able + off cooldown.
     grid = _visible_grid(board, config)
     funnel = state.funnel
     occ = _grid_occupied(grid)
@@ -364,33 +462,17 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             funnel.gate_piececount += 1
     gate = height_covered_ok and pc_feasible(occ, height, avail, config.pc_feasibility_mode)
     if gate and state.cooldown == 0:
-        funnel.solve_attempt += 1
-        result = solve_rust_pc_bridge(
-            board,
-            max_bridge_locks=config.pc_reentry_bridge_locks,
-            bridge_beam_width=config.bridge_beam_width,
-            bridge_candidate_limit=config.bridge_candidate_limit,
-            bridge_check_limit=config.bridge_check_limit,
-            bridge_check_min_depth=config.bridge_check_min_depth,
-            preview_pieces=config.preview_pieces,
-            pc_max_locks=config.pc_max_locks,
-            pc_max_lines=config.pc_max_lines,
-            pc_candidate_limit=config.pc_candidate_limit,
-            pc_max_states=config.pc_reentry_max_states,
-            signatures=config.pc_signatures,
-            allow_hold=config.allow_hold,
-            handling=config.handling,
-        )
-        if result is not None:
-            funnel.solve_success += 1
-            state.queued = tuple(result.bridge_locks) + tuple(result.pc_locks)
-            emitted = _emit_queued(board, state, config)
-            if emitted is not None:
-                return emitted
-        else:
-            funnel.solve_fail += 1
-            state.cooldown = config.pc_reentry_cooldown
-            return None
+        funnel.screen_attempt += 1
+        best = _rank_reentry(board, config)
+        if best is not None:
+            funnel.guaranteed_commit += 1
+            funnel.lead_pieces += 1
+            state.lead = True
+            state.lead_count = 1
+            state.reentry_in_progress = True
+            return _PcHookResult(lock=best.lock, source="pc-reentry")
+        state.cooldown = config.pc_reentry_cooldown
+        return None
     elif gate and state.cooldown > 0:
         funnel.cooldown_skip += 1
     if state.cooldown > 0:
