@@ -501,6 +501,19 @@ class ReentryTriggerTest(unittest.TestCase):
         self.assertEqual(state.funnel.screen_attempt, 1)
         self.assertEqual(state.funnel.guaranteed_commit, 0)
 
+    def test_unreachable_coverage_skips_ranker(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+        board, _l0, _l1, _l2 = self._real_locks()
+        state = rec._CommitmentState()
+        config = rec.RecoveryConfig(pc_reentry_min_coverage=1.1, pc_reentry_cooldown=3)
+        with mock.patch.object(rec, "rank_rust_pc_bridge_locks") as rank:
+            result = rec._default_pc_hook(board, config, state)
+        self.assertIsNone(result)
+        rank.assert_not_called()
+        self.assertFalse(state.lead)
+        self.assertEqual(state.cooldown, 3)
+
 
 class PcFunnelTest(unittest.TestCase):
     def test_gate_fail_does_not_screen_or_set_cooldown(self):

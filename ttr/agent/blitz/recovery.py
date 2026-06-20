@@ -292,6 +292,8 @@ def _emit_queued(board, state, config: RecoveryConfig):
 def _rank_reentry(board, config: RecoveryConfig):
     """Sampled belief screen; return the best candidate iff it clears the
     coverage threshold (a near-guaranteed re-entry), else None."""
+    if config.pc_reentry_min_coverage > 1.0:
+        return None  # unreachable threshold = feature off; skip the costly ranker
     candidates = rank_rust_pc_bridge_locks(
         board,
         unseen_length=config.pc_reentry_unseen_length,
