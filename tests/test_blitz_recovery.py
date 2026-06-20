@@ -562,5 +562,88 @@ class ReentryScaffoldTest(unittest.TestCase):
         self.assertFalse(s.reentry_in_progress)
 
 
+class ReentryLeadTest(unittest.TestCase):
+    def _real_locks(self):
+        from ttr.agent.input_planner import cached_legal_locks
+        from ttr.agent.cost import DEFAULT_HANDLING
+        board = _pcable_board()
+        locks = cached_legal_locks(board, allow_hold=True, handling=DEFAULT_HANDLING)
+        return board, locks[0], locks[1], locks[2]
+
+    def test_lead_emits_lead_lock_when_exact_unfound(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+        board, l0, _l1, _l2 = self._real_locks()
+        state = rec._CommitmentState(lead=True, lead_count=1, reentry_in_progress=True)
+        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None), \
+                mock.patch.object(
+                    rec, "rank_rust_pc_bridge_locks",
+                    return_value=(_FakeCand(l0, 1.0),)):
+            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+        self.assertEqual(result.source, "pc-reentry")
+        self.assertIs(result.lock, l0)
+        self.assertTrue(state.lead)
+        self.assertEqual(state.lead_count, 2)
+        self.assertEqual(state.funnel.lead_pieces, 1)
+
+    def test_lead_hands_off_to_exact_finish(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+        board, l0, l1, l2 = self._real_locks()
+
+        class _Result:
+            bridge_locks = (l0,)
+            pc_locks = (l1, l2)
+
+        state = rec._CommitmentState(lead=True, lead_count=1, reentry_in_progress=True)
+        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=_Result()):
+            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+        self.assertEqual(result.source, "pc-reentry")
+        self.assertIs(result.lock, l0)
+        self.assertEqual(state.queued, (l1, l2))
+        self.assertFalse(state.lead)
+        self.assertTrue(state.reentry_in_progress)
+        self.assertEqual(state.funnel.solve_success, 1)
+
+    def test_lead_bails_at_max_lead(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+        board, _l0, _l1, _l2 = self._real_locks()
+        state = rec._CommitmentState(lead=True, lead_count=4, reentry_in_progress=True)
+        config = rec.RecoveryConfig(pc_reentry_max_lead=4, pc_reentry_cooldown=3)
+        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None):
+            result = rec._default_pc_hook(board, config, state)
+        self.assertIsNone(result)
+        self.assertFalse(state.lead)
+        self.assertEqual(state.cooldown, 3)
+        self.assertEqual(state.funnel.reentry_bail, 1)
+
+    def test_lead_bails_when_coverage_drops(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+        board, l0, _l1, _l2 = self._real_locks()
+        state = rec._CommitmentState(lead=True, lead_count=1, reentry_in_progress=True)
+        config = rec.RecoveryConfig(pc_reentry_cooldown=3)
+        with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None), \
+                mock.patch.object(
+                    rec, "rank_rust_pc_bridge_locks",
+                    return_value=(_FakeCand(l0, 0.4),)):
+            result = rec._default_pc_hook(board, config, state)
+        self.assertIsNone(result)
+        self.assertFalse(state.lead)
+        self.assertEqual(state.cooldown, 3)
+        self.assertEqual(state.funnel.reentry_bail, 1)
+
+    def test_at_empty_counts_reentry_completion(self):
+        import ttr.agent.blitz.recovery as rec
+        import unittest.mock as mock
+        empty = Board(list(_PCABLE_QUEUE))
+        state = rec._CommitmentState(reentry_in_progress=True)
+        with mock.patch.object(rec, "choose_rust_pc_lock", return_value=None):
+            rec._default_pc_hook(empty, rec.RecoveryConfig(), state)
+        self.assertEqual(state.funnel.reentry_complete, 1)
+        self.assertFalse(state.reentry_in_progress)
+
+
 if __name__ == "__main__":
     unittest.main()
