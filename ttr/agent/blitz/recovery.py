@@ -234,6 +234,8 @@ class _CommitmentState:
     cooldown: int = 0
     lead: bool = False
     lead_count: int = 0
+    # True from re-entry commit/lead through the deterministic queue drain;
+    # cleared only at board-empty (counts a completion) or on bail.
     reentry_in_progress: bool = False
     funnel: PcFunnel = field(default_factory=PcFunnel)
 
@@ -359,7 +361,10 @@ def _continue_lead(board, config: RecoveryConfig, state: _CommitmentState):
         emitted = _emit_queued(board, state, config)
         if emitted is not None:
             return emitted
-        _bail_lead(state, config)  # plan went stale immediately
+        # Solved, but the first lock went stale on replay (rare): drop and cool
+        # down WITHOUT counting a bail — the solve itself succeeded.
+        state.reentry_in_progress = False
+        state.cooldown = config.pc_reentry_cooldown
         return None
     funnel.solve_fail += 1
     if state.lead_count >= config.pc_reentry_max_lead or not _board_is_pc_able(board, config):
@@ -468,7 +473,7 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             funnel.guaranteed_commit += 1
             funnel.lead_pieces += 1
             state.lead = True
-            state.lead_count = 1
+            state.lead_count = 1  # 1-indexed: this screen emit is lead piece 1
             state.reentry_in_progress = True
             return _PcHookResult(lock=best.lock, source="pc-reentry")
         state.cooldown = config.pc_reentry_cooldown
