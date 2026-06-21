@@ -152,5 +152,101 @@ class AggregateAnalyzeTest(unittest.TestCase):
         self.assertEqual(stats.mean_occurrences, 0.0)
 
 
+from ttr.agent.blitz.pc_setup_library import _residue_template, harvest_templates
+from ttr.agent.blitz.recovery import RecoveryConfig
+
+
+class _FakeCand:
+    def __init__(self, prob):
+        self.lock = None
+        self.solved_probability = prob
+
+
+class _FakeLock:
+    def __init__(self, seq):
+        self.input_sequence = seq
+
+
+class _FakeResult:
+    def __init__(self):
+        self.bridge_locks = (_FakeLock(("moveLeft", "hardDrop")),)
+        self.pc_locks = (_FakeLock(("hardDrop",)),)
+
+
+class ResidueTemplateTest(unittest.TestCase):
+    def _kwargs(self):
+        return dict(
+            region_lines=6,
+            coverage_threshold=0.95,
+            rank_kwargs={},
+            witness_kwargs={},
+            witness_preview=11,
+        )
+
+    def test_builds_template_on_high_coverage_and_solve(self):
+        t = _residue_template(
+            _low_board(), RecoveryConfig(),
+            rank_fn=lambda board, **k: (_FakeCand(1.0),),
+            solve_fn=lambda board, **k: _FakeResult(),
+            **self._kwargs(),
+        )
+        self.assertIsNotNone(t)
+        self.assertEqual(t.coverage, 1.0)
+        self.assertEqual(t.occurrences, 1)
+        self.assertEqual(
+            t.witness_plan, (("moveLeft", "hardDrop"), ("hardDrop",))
+        )
+
+    def test_below_threshold_returns_none(self):
+        t = _residue_template(
+            _low_board(), RecoveryConfig(),
+            rank_fn=lambda board, **k: (_FakeCand(0.5),),
+            solve_fn=lambda board, **k: _FakeResult(),
+            **self._kwargs(),
+        )
+        self.assertIsNone(t)
+
+    def test_no_witness_returns_none(self):
+        t = _residue_template(
+            _low_board(), RecoveryConfig(),
+            rank_fn=lambda board, **k: (_FakeCand(1.0),),
+            solve_fn=lambda board, **k: None,
+            **self._kwargs(),
+        )
+        self.assertIsNone(t)
+
+    def test_empty_candidates_returns_none(self):
+        t = _residue_template(
+            _low_board(), RecoveryConfig(),
+            rank_fn=lambda board, **k: (),
+            solve_fn=lambda board, **k: _FakeResult(),
+            **self._kwargs(),
+        )
+        self.assertIsNone(t)
+
+
+class HarvestSmokeTest(unittest.TestCase):
+    """Slow: real solver at tiny budget. Asserts the pipeline runs end-to-end."""
+
+    def test_harvest_runs_end_to_end(self):
+        config = RecoveryConfig()
+        rank_kwargs = dict(
+            unseen_length=3, continuation_limit=4, first_candidate_limit=6,
+            max_bridge_locks=2, preview_pieces=5, pc_max_states=400,
+            pc_candidate_limit=8,
+        )
+        witness_kwargs = dict(max_bridge_locks=2, pc_max_states=400)
+        templates = harvest_templates(
+            [255808013], config,
+            region_lines=6, coverage_threshold=0.95,
+            rank_kwargs=rank_kwargs, witness_kwargs=witness_kwargs,
+            witness_preview=7, max_pieces=30, stride=10, target=1,
+        )
+        self.assertIsInstance(templates, list)
+        for t in templates:
+            self.assertTrue(all(isinstance(seq, tuple) for seq in t.witness_plan))
+            self.assertGreaterEqual(t.coverage, 0.95)
+
+
 if __name__ == "__main__":
     unittest.main()

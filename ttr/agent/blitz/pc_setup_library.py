@@ -5,6 +5,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .visibility import visible_blitz_state
+from ttr.board import Board
+from ttr.prng import generate_sequence
+from ..blitz_score import BlitzScoreState, score_lock_metadata
+from ..cost import replay_inputs
+from .recovery import (
+    _board_is_pc_able,
+    _default_fallback_hook,
+    _occupied_cell_count,
+)
+from .rust_core import rank_rust_pc_bridge_locks, solve_rust_pc_bridge
 
 
 @dataclass(frozen=True)
@@ -112,6 +122,112 @@ def analyze_recurrence(templates) -> RecurrenceStats:
         coverage_min=min(coverages),
         coverage_mean=sum(coverages) / len(coverages),
     )
+
+
+def _residue_template(
+    board,
+    config,
+    *,
+    region_lines,
+    coverage_threshold,
+    rank_kwargs,
+    witness_kwargs,
+    witness_preview,
+    rank_fn=None,
+    solve_fn=None,
+):
+    """Evaluate one residue: keep it as a template iff belief coverage at 5
+    preview clears the threshold AND an offline-lookahead witness solve succeeds.
+    Returns a single-occurrence SetupTemplate or None."""
+    rank_fn = rank_fn or rank_rust_pc_bridge_locks
+    solve_fn = solve_fn or solve_rust_pc_bridge
+    key = canonical_key(board, region_lines=region_lines)
+    if key is None:
+        return None
+    candidates = rank_fn(board, **rank_kwargs)
+    if not candidates or candidates[0].solved_probability < coverage_threshold:
+        return None
+    result = solve_fn(board, preview_pieces=witness_preview, **witness_kwargs)
+    if result is None:
+        return None
+    witness_plan = tuple(
+        tuple(lock.input_sequence)
+        for lock in (*result.bridge_locks, *result.pc_locks)
+    )
+    state = visible_blitz_state(board, preview_pieces=5)
+    visible_sample = (state.hold, state.current, tuple(state.preview[:5]))
+    return SetupTemplate(
+        key=key,
+        witness_plan=witness_plan,
+        coverage=candidates[0].solved_probability,
+        occurrences=1,
+        visible_sample=visible_sample,
+    )
+
+
+def harvest_templates(
+    seeds,
+    config,
+    *,
+    region_lines,
+    coverage_threshold,
+    rank_kwargs,
+    witness_kwargs,
+    witness_preview,
+    max_pieces=400,
+    stride=25,
+    target=8,
+    queue_len=1800,
+    rank_fn=None,
+    solve_fn=None,
+    on_keep=None,
+):
+    """Play value-only games; on strided gate-passing residues, keep the ones that
+    pass guarantee+witness. Returns an aggregated list of SetupTemplates."""
+    records = []
+    for seed in seeds:
+        board = Board(generate_sequence(seed, queue_len))
+        score_state = BlitzScoreState()
+        last = -stride
+        kept = 0
+        pieces = 0
+        while board.current is not None and pieces < max_pieces:
+            if (
+                _occupied_cell_count(board) > 0
+                and pieces - last >= stride
+                and _board_is_pc_able(board, config)
+            ):
+                last = pieces
+                t = _residue_template(
+                    board,
+                    config,
+                    region_lines=region_lines,
+                    coverage_threshold=coverage_threshold,
+                    rank_kwargs=rank_kwargs,
+                    witness_kwargs=witness_kwargs,
+                    witness_preview=witness_preview,
+                    rank_fn=rank_fn,
+                    solve_fn=solve_fn,
+                )
+                if t is not None:
+                    records.append(t)
+                    if on_keep is not None:
+                        on_keep(seed, pieces, t)
+                    kept += 1
+                    if target is not None and kept >= target:
+                        break
+            lock = _default_fallback_hook(board, config, score_state)
+            if lock is None:
+                break
+            nb = replay_inputs(board, lock.input_sequence, handling=config.handling)
+            if not nb.lock_history:
+                break
+            score_state, _scored = score_lock_metadata(
+                score_state, nb.lock_metadata[-1], frames=lock.frames
+            )
+            board = nb
+            pieces += 1
+    return aggregate_templates(records)
 
 
 def canonical_key(board, *, region_lines: int) -> TemplateKey | None:
