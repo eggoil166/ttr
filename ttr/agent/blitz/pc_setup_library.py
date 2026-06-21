@@ -69,6 +69,51 @@ def load_library(path) -> dict:
     return out
 
 
+@dataclass(frozen=True)
+class RecurrenceStats:
+    total_residues_kept: int
+    distinct_keys: int
+    max_occurrences: int
+    mean_occurrences: float
+    coverage_min: float
+    coverage_mean: float
+
+
+def aggregate_templates(records) -> list:
+    """Collapse records sharing a key: sum occurrences, keep the max-coverage
+    witness/sample."""
+    by_key: dict = {}
+    for r in records:
+        cur = by_key.get(r.key)
+        if cur is None:
+            by_key[r.key] = r
+            continue
+        keep = cur if cur.coverage >= r.coverage else r
+        by_key[r.key] = SetupTemplate(
+            key=r.key,
+            witness_plan=keep.witness_plan,
+            coverage=max(cur.coverage, r.coverage),
+            occurrences=cur.occurrences + r.occurrences,
+            visible_sample=keep.visible_sample,
+        )
+    return list(by_key.values())
+
+
+def analyze_recurrence(templates) -> RecurrenceStats:
+    if not templates:
+        return RecurrenceStats(0, 0, 0, 0.0, 0.0, 0.0)
+    occurrences = [t.occurrences for t in templates]
+    coverages = [t.coverage for t in templates]
+    return RecurrenceStats(
+        total_residues_kept=sum(occurrences),
+        distinct_keys=len(templates),
+        max_occurrences=max(occurrences),
+        mean_occurrences=sum(occurrences) / len(templates),
+        coverage_min=min(coverages),
+        coverage_mean=sum(coverages) / len(coverages),
+    )
+
+
 def canonical_key(board, *, region_lines: int) -> TemplateKey | None:
     """The runtime-cheap library key: (bottom-region mask, hold, bag phase).
 

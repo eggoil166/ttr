@@ -104,5 +104,53 @@ class SaveLoadTest(unittest.TestCase):
             self.assertIsInstance(k, TemplateKey)
 
 
+from ttr.agent.blitz.pc_setup_library import (
+    aggregate_templates,
+    analyze_recurrence,
+    RecurrenceStats,
+)
+
+
+class AggregateAnalyzeTest(unittest.TestCase):
+    def _rec(self, mask, cov):
+        return SetupTemplate(
+            key=TemplateKey(mask=mask, hold="O", phase=1),
+            witness_plan=(("hardDrop",),),
+            coverage=cov,
+            occurrences=1,
+            visible_sample=("O", "J", ("S", "T", "L", "Z", "O")),
+        )
+
+    def test_aggregate_collapses_same_key_sums_occurrences_keeps_max_cov(self):
+        out = aggregate_templates([self._rec(5, 0.96), self._rec(5, 1.0), self._rec(9, 0.97)])
+        self.assertEqual(len(out), 2)
+        by_mask = {t.key.mask: t for t in out}
+        self.assertEqual(by_mask[5].occurrences, 2)
+        self.assertEqual(by_mask[5].coverage, 1.0)
+        self.assertEqual(by_mask[9].occurrences, 1)
+
+    def test_analyze_recurrence_math(self):
+        templates = [
+            SetupTemplate(TemplateKey(5, "O", 1), (("hardDrop",),), 1.0, 3,
+                          ("O", "J", ())),
+            SetupTemplate(TemplateKey(9, "I", 0), (("hardDrop",),), 0.96, 1,
+                          (None, "I", ())),
+        ]
+        stats = analyze_recurrence(templates)
+        self.assertIsInstance(stats, RecurrenceStats)
+        self.assertEqual(stats.distinct_keys, 2)
+        self.assertEqual(stats.total_residues_kept, 4)  # 3 + 1
+        self.assertEqual(stats.max_occurrences, 3)
+        self.assertAlmostEqual(stats.mean_occurrences, 2.0)
+        self.assertAlmostEqual(stats.coverage_min, 0.96)
+        self.assertAlmostEqual(stats.coverage_mean, 0.98)
+
+    def test_analyze_recurrence_empty(self):
+        stats = analyze_recurrence([])
+        self.assertEqual(stats.distinct_keys, 0)
+        self.assertEqual(stats.total_residues_kept, 0)
+        self.assertEqual(stats.mean_occurrences, 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
