@@ -421,6 +421,10 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             )
             if follow is not None:
                 return follow
+            # The continuation can't continue the committed PC; abandon the
+            # commitment now instead of zombie-retrying the (expensive) solve
+            # every piece until max_locks mechanically exhausts.
+            state.active = False
     if at_empty:
         choice = choose_rust_pc_lock(
             board,

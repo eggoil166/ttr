@@ -658,5 +658,44 @@ class ReentryLeadTest(unittest.TestCase):
         self.assertFalse(state.reentry_in_progress)
 
 
+class ZombieCommitmentBailTest(unittest.TestCase):
+    """When the committed-PC continuation can't continue, the commitment must be
+    abandoned immediately (not zombie-retried every piece until max_locks)."""
+
+    def _active_state(self):
+        import ttr.agent.blitz.recovery as rec
+        board = _pcable_board()  # non-empty, 1 lock in history, low + clean
+        state = rec._CommitmentState(
+            signature=(4,),
+            max_locks=10,
+            start_lock_count=len(board.lock_metadata),
+            active=True,
+        )
+        return rec, board, state
+
+    def test_continuation_none_bails_active(self):
+        import unittest.mock as mock
+        rec, board, state = self._active_state()
+        config = rec.RecoveryConfig(pc_reentry_min_coverage=1.1)  # screen off
+        with mock.patch.object(
+            rec, "choose_rust_pc_continuation_lock", return_value=None
+        ):
+            result = rec._default_pc_hook(board, config, state)
+        self.assertFalse(state.active)  # dead commitment abandoned, no zombie
+        self.assertIsNone(result)
+
+    def test_continuation_lock_keeps_active(self):
+        import unittest.mock as mock
+        rec, board, state = self._active_state()
+        config = rec.RecoveryConfig(pc_reentry_min_coverage=1.1)
+        follow = object()  # any non-None follow lock keeps the commitment alive
+        with mock.patch.object(
+            rec, "choose_rust_pc_continuation_lock", return_value=follow
+        ):
+            result = rec._default_pc_hook(board, config, state)
+        self.assertTrue(state.active)
+        self.assertIs(result, follow)
+
+
 if __name__ == "__main__":
     unittest.main()
