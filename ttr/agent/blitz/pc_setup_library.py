@@ -124,9 +124,23 @@ def analyze_recurrence(templates) -> RecurrenceStats:
     )
 
 
+def canonical_key(board, *, region_lines: int) -> TemplateKey | None:
+    """The runtime-cheap library key: (bottom-region mask, hold, bag phase).
+
+    Returns None when any cell sits above the bottom ``region_lines`` rows (such
+    a residue is not a template candidate).
+    """
+    from .rust_core import _bottom_region_mask
+
+    mask = _bottom_region_mask(board, region_lines)
+    if mask is None:
+        return None
+    state = visible_blitz_state(board)
+    return TemplateKey(mask=mask, hold=state.hold, phase=state.next_queue_bag_index)
+
+
 def _residue_template(
     board,
-    config,
     *,
     region_lines,
     coverage_threshold,
@@ -200,7 +214,6 @@ def harvest_templates(
                 last = pieces
                 t = _residue_template(
                     board,
-                    config,
                     region_lines=region_lines,
                     coverage_threshold=coverage_threshold,
                     rank_kwargs=rank_kwargs,
@@ -228,18 +241,3 @@ def harvest_templates(
             board = nb
             pieces += 1
     return aggregate_templates(records)
-
-
-def canonical_key(board, *, region_lines: int) -> TemplateKey | None:
-    """The runtime-cheap library key: (bottom-region mask, hold, bag phase).
-
-    Returns None when any cell sits above the bottom ``region_lines`` rows (such
-    a residue is not a template candidate).
-    """
-    from .rust_core import _bottom_region_mask
-
-    mask = _bottom_region_mask(board, region_lines)
-    if mask is None:
-        return None
-    state = visible_blitz_state(board)
-    return TemplateKey(mask=mask, hold=state.hold, phase=state.next_queue_bag_index)

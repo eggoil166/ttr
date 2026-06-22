@@ -42,6 +42,12 @@ class CanonicalKeyTest(unittest.TestCase):
         d = {k: 1}
         self.assertEqual(d[TemplateKey(mask=5, hold="O", phase=3)], 1)
 
+    def test_differing_hold_phase_mask_give_different_keys(self):
+        base = TemplateKey(mask=5, hold="O", phase=2)
+        self.assertNotEqual(base, TemplateKey(mask=9, hold="O", phase=2))
+        self.assertNotEqual(base, TemplateKey(mask=5, hold="I", phase=2))
+        self.assertNotEqual(base, TemplateKey(mask=5, hold="O", phase=3))
+
     def test_setup_template_fields(self):
         t = SetupTemplate(
             key=TemplateKey(mask=5, hold="O", phase=3),
@@ -185,7 +191,7 @@ class ResidueTemplateTest(unittest.TestCase):
 
     def test_builds_template_on_high_coverage_and_solve(self):
         t = _residue_template(
-            _low_board(), RecoveryConfig(),
+            _low_board(),
             rank_fn=lambda board, **k: (_FakeCand(1.0),),
             solve_fn=lambda board, **k: _FakeResult(),
             **self._kwargs(),
@@ -199,7 +205,7 @@ class ResidueTemplateTest(unittest.TestCase):
 
     def test_below_threshold_returns_none(self):
         t = _residue_template(
-            _low_board(), RecoveryConfig(),
+            _low_board(),
             rank_fn=lambda board, **k: (_FakeCand(0.5),),
             solve_fn=lambda board, **k: _FakeResult(),
             **self._kwargs(),
@@ -208,7 +214,7 @@ class ResidueTemplateTest(unittest.TestCase):
 
     def test_no_witness_returns_none(self):
         t = _residue_template(
-            _low_board(), RecoveryConfig(),
+            _low_board(),
             rank_fn=lambda board, **k: (_FakeCand(1.0),),
             solve_fn=lambda board, **k: None,
             **self._kwargs(),
@@ -217,7 +223,7 @@ class ResidueTemplateTest(unittest.TestCase):
 
     def test_empty_candidates_returns_none(self):
         t = _residue_template(
-            _low_board(), RecoveryConfig(),
+            _low_board(),
             rank_fn=lambda board, **k: (),
             solve_fn=lambda board, **k: _FakeResult(),
             **self._kwargs(),
