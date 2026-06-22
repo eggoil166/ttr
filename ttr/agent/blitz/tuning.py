@@ -32,7 +32,7 @@ class BlitzTuning:
     pc_reentry_max_states: int = 2_000
     pc_reentry_cooldown: int = 7
     pc_feasibility_mode: str = FeasibilityMode.PARITY_PIECECOUNT
-    pc_reentry_min_coverage: float = 0.95
+    pc_reentry_min_coverage: float = 1.1  # re-entry screen OFF (see RecoveryConfig)
     pc_reentry_screen_tails: int = 24
     pc_reentry_max_lead: int = 4
 

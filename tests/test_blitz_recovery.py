@@ -472,10 +472,12 @@ class ReentryTriggerTest(unittest.TestCase):
         import unittest.mock as mock
         board, l0, _l1, _l2 = self._real_locks()
         state = rec._CommitmentState()
+        # Re-entry screen is OFF by default; enable it explicitly for this test.
+        config = rec.RecoveryConfig(pc_reentry_min_coverage=0.95)
         with mock.patch.object(
             rec, "rank_rust_pc_bridge_locks", return_value=(_FakeCand(l0, 1.0),)
         ):
-            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+            result = rec._default_pc_hook(board, config, state)
         self.assertIsNotNone(result)
         self.assertEqual(result.source, "pc-reentry")
         self.assertIs(result.lock, l0)
@@ -554,7 +556,7 @@ class ReentryScaffoldTest(unittest.TestCase):
     def test_config_has_reentry_knobs(self):
         from ttr.agent.blitz.recovery import RecoveryConfig
         c = RecoveryConfig()
-        self.assertAlmostEqual(c.pc_reentry_min_coverage, 0.95)
+        self.assertAlmostEqual(c.pc_reentry_min_coverage, 1.1)  # screen OFF by default
         self.assertEqual(c.pc_reentry_unseen_length, 5)
         self.assertEqual(c.pc_reentry_screen_tails, 24)
         self.assertEqual(c.pc_reentry_max_lead, 4)
@@ -588,11 +590,12 @@ class ReentryLeadTest(unittest.TestCase):
         import unittest.mock as mock
         board, l0, _l1, _l2 = self._real_locks()
         state = rec._CommitmentState(lead=True, lead_count=1, reentry_in_progress=True)
+        config = rec.RecoveryConfig(pc_reentry_min_coverage=0.95)  # screen on
         with mock.patch.object(rec, "solve_rust_pc_bridge", return_value=None), \
                 mock.patch.object(
                     rec, "rank_rust_pc_bridge_locks",
                     return_value=(_FakeCand(l0, 1.0),)):
-            result = rec._default_pc_hook(board, rec.RecoveryConfig(), state)
+            result = rec._default_pc_hook(board, config, state)
         self.assertEqual(result.source, "pc-reentry")
         self.assertIs(result.lock, l0)
         self.assertTrue(state.lead)

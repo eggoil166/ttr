@@ -94,7 +94,10 @@ class RecoveryConfig:
     pc_reentry_max_states: int = 2_000
     pc_reentry_cooldown: int = 7
     pc_feasibility_mode: str = FeasibilityMode.PARITY_PIECECOUNT
-    pc_reentry_min_coverage: float = 0.95
+    # >1.0 = PC re-entry screen OFF by default. The live belief-ranker screen is
+    # non-viable (~10 min/call, phantom-prone coverage); the proven-best config is
+    # the value layer with re-entry off. Set <=1.0 to enable the screen.
+    pc_reentry_min_coverage: float = 1.1
     pc_reentry_unseen_length: int = 5
     pc_reentry_screen_tails: int = 24
     pc_reentry_max_lead: int = 4

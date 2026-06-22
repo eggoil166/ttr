@@ -33,12 +33,12 @@ class BlitzTuningTest(unittest.TestCase):
 
     def test_reentry_coverage_knobs_flow(self):
         cfg = BlitzTuning().to_recovery_config()
-        self.assertAlmostEqual(cfg.pc_reentry_min_coverage, 0.95)
+        self.assertAlmostEqual(cfg.pc_reentry_min_coverage, 1.1)  # screen OFF default
         self.assertEqual(cfg.pc_reentry_screen_tails, 24)
         cfg2 = BlitzTuning(
-            pc_reentry_min_coverage=1.1, pc_reentry_screen_tails=40
+            pc_reentry_min_coverage=0.9, pc_reentry_screen_tails=40
         ).to_recovery_config()
-        self.assertAlmostEqual(cfg2.pc_reentry_min_coverage, 1.1)
+        self.assertAlmostEqual(cfg2.pc_reentry_min_coverage, 0.9)
         self.assertEqual(cfg2.pc_reentry_screen_tails, 40)
 
 
