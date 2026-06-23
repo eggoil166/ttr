@@ -166,6 +166,7 @@ class Board:
         self._queue: list[str] = list(piece_queue)
         self.hold: Optional[str] = None
         self.hold_used = False
+        self.pieces_dealt = 0
         self.pieces_placed = 0
         self.lines_cleared = 0
         self.drop_score_points = 0
@@ -190,6 +191,7 @@ class Board:
         if not self._queue:
             return False
         piece = self._queue.pop(0)
+        self.pieces_dealt += 1
         ps = PieceState(piece=piece, rot=0, row=SPAWN_ROW, col=SPAWN_COL)
         if not self._valid(ps):
             self.current = ps  # store anyway so callers can inspect

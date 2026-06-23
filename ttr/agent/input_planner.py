@@ -1,23 +1,31 @@
 from __future__ import annotations
 
-from collections import deque
+import heapq
+from collections import OrderedDict
+from itertools import count
 from dataclasses import dataclass
 
 from ttr import board as board_mod
 from ttr.board import BOARD_COLS, BOARD_ROWS, Board, PieceState
 
-from .cost import DEFAULT_HANDLING, HandlingProfile, clone_board, frame_cost, keypress_cost
+from .cost import (
+    DEFAULT_HANDLING,
+    HandlingProfile,
+    clone_board,
+    frame_cost,
+    keypress_cost,
+    replay_inputs,
+)
 from .placer import Grid, grid_from_board_grid
 
-_HARD_DROP_INPUTS: tuple[tuple[str, str], ...] = (
-    ("moveLeft", "L"),
-    ("moveRight", "R"),
-    ("rotateCW", "CW"),
-    ("rotateCCW", "CCW"),
-    ("rotate180", "180"),
+_ROTATION_INPUTS: tuple[str, ...] = (
+    "rotateCW",
+    "rotateCCW",
+    "rotate180",
 )
+_HARD_DROP_INPUTS: tuple[str, ...] = ("moveLeft", "moveRight") + _ROTATION_INPUTS
 
-_SOFT_DROP_INPUT: tuple[str, str] = ("softDrop", "D")
+_SOFT_DROP_INPUT = "softDrop"
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,36 @@ def _state_key(ps: PieceState) -> tuple[str, int, int, int]:
     return (ps.piece, ps.rot, ps.row, ps.col)
 
 
+def _input_context(inputs: tuple[str, ...]) -> tuple[str | None, int]:
+    if not inputs or inputs[-1] not in ("moveLeft", "moveRight"):
+        return (None, 0)
+    run_key = inputs[-1]
+    run = 1
+    while run < len(inputs) and inputs[-run - 1] == run_key:
+        run += 1
+    return (run_key, min(run, 2))
+
+
+def _search_key(ps: PieceState, inputs: tuple[str, ...]) -> tuple:
+    last_action = (
+        inputs[-1]
+        if ps.piece == "T" and inputs and inputs[-1] in _ROTATION_INPUTS
+        else None
+    )
+    return (_state_key(ps), _input_context(inputs), last_action)
+
+
+def _input_cost(
+    inputs: tuple[str, ...],
+    handling: HandlingProfile,
+) -> tuple[int, int, int, tuple[str, ...]]:
+    return (keypress_cost(inputs), frame_cost(inputs, handling), len(inputs), inputs)
+
+
+def _lock_cost(lock: LegalLock) -> tuple[int, int, int, tuple[str, ...]]:
+    return (lock.kappa, lock.frames, len(lock.input_sequence), lock.input_sequence)
+
+
 def _apply_nonlocking(base: Board, state: PieceState, key: str) -> PieceState | None:
     if key == "moveLeft":
         candidate = PieceState(state.piece, state.rot, state.row, state.col - 1)
@@ -71,8 +109,18 @@ def _apply_nonlocking(base: Board, state: PieceState, key: str) -> PieceState | 
         candidate = PieceState(state.piece, state.rot, state.row, state.col + 1)
         return candidate if _valid_on_grid(base, candidate) else None
     elif key == "softDrop":
-        candidate = PieceState(state.piece, state.rot, state.row + 1, state.col)
-        return candidate if _valid_on_grid(base, candidate) else None
+        candidate = state
+        while True:
+            next_candidate = PieceState(
+                candidate.piece,
+                candidate.rot,
+                candidate.row + 1,
+                candidate.col,
+            )
+            if not _valid_on_grid(base, next_candidate):
+                break
+            candidate = next_candidate
+        return candidate if candidate != state else None
     elif key == "rotateCW":
         delta = 1
     elif key == "rotateCCW":
@@ -96,23 +144,28 @@ def _lock_from_state(
     prefix: tuple[str, ...],
     used_hold: bool,
     handling: HandlingProfile,
+    input_board: Board | None = None,
 ) -> LegalLock | None:
-    clone = _clone_with_state(base, state)
-    locked = clone.current
-    assert locked is not None
-    lines = clone.hard_drop()
-    if lines < 0:
-        return None
     inputs = prefix + ("hardDrop",)
+    if state.piece == "T" and prefix and prefix[-1] in _ROTATION_INPUTS:
+        source = base if input_board is None else input_board
+        clone = replay_inputs(source, inputs, handling=handling)
+        if len(clone.lock_metadata) != len(source.lock_metadata) + 1:
+            return None
+    else:
+        clone = _clone_with_state(base, state)
+        if clone.hard_drop() < 0:
+            return None
+    metadata = clone.lock_metadata[-1]
     return LegalLock(
-        piece=locked.piece,
-        final_rot=locked.rot,
-        final_row=clone.lock_history[-1][2],
-        final_col=locked.col,
+        piece=metadata.piece,
+        final_rot=metadata.rot,
+        final_row=metadata.row,
+        final_col=metadata.col,
         input_sequence=inputs,
         frames=frame_cost(inputs, handling),
         kappa=keypress_cost(inputs),
-        lines_cleared=lines,
+        lines_cleared=metadata.lines_cleared,
         used_hold=used_hold,
         new_grid=grid_from_board_grid(clone.grid),
         new_hold=clone.hold,
@@ -127,32 +180,51 @@ def _reachable_locks_for_active(
     used_hold: bool,
     handling: HandlingProfile,
     include_soft_drop: bool,
+    input_board: Board | None = None,
 ) -> list[LegalLock]:
     if board.current is None:
         return []
 
     start = board.current
-    queue: deque[tuple[PieceState, tuple[str, ...]]] = deque([(start, prefix)])
-    seen: set[tuple[str, int, int, int]] = {_state_key(start)}
-    locks: dict[tuple[str, int, int, int, tuple[str, ...]], LegalLock] = {}
+    next_counter = count()
+    queue: list[
+        tuple[tuple[int, int, int, tuple[str, ...]], int, PieceState, tuple[str, ...]]
+    ] = [(_input_cost(prefix, handling), next(next_counter), start, prefix)]
+    best_seen: dict[tuple, tuple[int, int, int, tuple[str, ...]]] = {
+        _search_key(start, prefix): _input_cost(prefix, handling)
+    }
+    lock_input_board = board if input_board is None else input_board
+    locks: dict[tuple[str, int, int, int, object, tuple[str, ...]], LegalLock] = {}
 
     while queue:
-        state, inputs = queue.popleft()
-        lock = _lock_from_state(board, state, inputs, used_hold, handling)
+        cost, _counter, state, inputs = heapq.heappop(queue)
+        if cost != best_seen.get(_search_key(state, inputs)):
+            continue
+
+        lock = _lock_from_state(
+            board,
+            state,
+            inputs,
+            used_hold,
+            handling,
+            input_board=lock_input_board,
+        )
         if lock is not None:
+            spin_kind = lock.board.lock_metadata[-1].spin_kind
             lock_key = (
                 lock.piece,
                 lock.final_rot,
                 lock.final_row,
                 lock.final_col,
+                spin_kind,
                 lock.new_queue,
             )
             previous = locks.get(lock_key)
-            if previous is None or lock.kappa < previous.kappa:
+            if previous is None or _lock_cost(lock) < _lock_cost(previous):
                 locks[lock_key] = lock
 
         move_inputs = _HARD_DROP_INPUTS + ((_SOFT_DROP_INPUT,) if include_soft_drop else ())
-        for key, _label in move_inputs:
+        for key in move_inputs:
             next_state = _apply_nonlocking(board, state, key)
             if next_state is None:
                 continue
@@ -162,13 +234,19 @@ def _reachable_locks_for_active(
                 continue
             if next_state.row < -4 or next_state.row >= BOARD_ROWS:
                 continue
-            skey = _state_key(next_state)
-            if skey in seen:
+            next_inputs = inputs + (key,)
+            skey = _search_key(next_state, next_inputs)
+            next_cost = _input_cost(next_inputs, handling)
+            previous_cost = best_seen.get(skey)
+            if previous_cost is not None and previous_cost <= next_cost:
                 continue
-            seen.add(skey)
-            queue.append((next_state, inputs + (key,)))
+            best_seen[skey] = next_cost
+            heapq.heappush(
+                queue,
+                (next_cost, next(next_counter), next_state, next_inputs),
+            )
 
-    return sorted(locks.values(), key=lambda lock: (lock.kappa, lock.frames, lock.final_state))
+    return sorted(locks.values(), key=lambda lock: (*_lock_cost(lock), lock.final_state))
 
 
 def legal_locks(
@@ -186,11 +264,16 @@ def legal_locks(
         if hold_board.do_hold() and hold_board.current is not None:
             results.extend(
                 _reachable_locks_for_active(
-                    hold_board, ("hold",), True, handling, include_soft_drop
+                    hold_board,
+                    ("hold",),
+                    True,
+                    handling,
+                    include_soft_drop,
+                    input_board=board,
                 )
             )
 
-    best: dict[tuple[tuple[str, ...], str | None, str, int, int, int], LegalLock] = {}
+    best: dict[tuple[tuple[str, ...], str | None, str, int, int, int, object], LegalLock] = {}
     for lock in results:
         key = (
             lock.new_queue,
@@ -199,11 +282,12 @@ def legal_locks(
             lock.final_rot,
             lock.final_row,
             lock.final_col,
+            lock.board.lock_metadata[-1].spin_kind,
         )
         previous = best.get(key)
-        if previous is None or (lock.kappa, lock.frames) < (previous.kappa, previous.frames):
+        if previous is None or _lock_cost(lock) < _lock_cost(previous):
             best[key] = lock
-    return sorted(best.values(), key=lambda lock: (lock.kappa, lock.frames, lock.final_state))
+    return sorted(best.values(), key=lambda lock: (*_lock_cost(lock), lock.final_state))
 
 
 def board_cache_key(
@@ -226,6 +310,7 @@ def board_cache_key(
         board.hold,
         board.hold_used,
         current,
+        board.pieces_dealt,
         board.lines_cleared,
         board.pieces_placed,
         allow_hold,
@@ -234,7 +319,13 @@ def board_cache_key(
     )
 
 
-_LEGAL_LOCKS_CACHE: dict[tuple, list[LegalLock]] = {}
+_LEGAL_LOCKS_CACHE_MAX_ENTRIES = 2_048
+_LEGAL_LOCKS_CACHE: OrderedDict[tuple, list[LegalLock]] = OrderedDict()
+
+
+def clear_legal_locks_cache() -> None:
+    """Release cached lock searches retained across offline solver probes."""
+    _LEGAL_LOCKS_CACHE.clear()
 
 
 def cached_legal_locks(
@@ -253,7 +344,9 @@ def cached_legal_locks(
             handling=handling,
             include_soft_drop=include_soft_drop,
         )
-        if len(_LEGAL_LOCKS_CACHE) > 50_000:
-            _LEGAL_LOCKS_CACHE.clear()
         _LEGAL_LOCKS_CACHE[key] = locks
+        if len(_LEGAL_LOCKS_CACHE) > _LEGAL_LOCKS_CACHE_MAX_ENTRIES:
+            _LEGAL_LOCKS_CACHE.popitem(last=False)
+    else:
+        _LEGAL_LOCKS_CACHE.move_to_end(key)
     return locks

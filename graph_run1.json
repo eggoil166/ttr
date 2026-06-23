@@ -1,0 +1,1688 @@
+{
+  "edges": [
+    {
+      "source": [
+        null,
+        1
+      ],
+      "opener": [
+        "O",
+        0,
+        1,
+        true
+      ],
+      "coverage": 0.9666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          5,
+          1
+        ],
+        [
+          "O",
+          5,
+          4
+        ],
+        [
+          "S",
+          5,
+          11
+        ],
+        [
+          "T",
+          5,
+          6
+        ],
+        [
+          "Z",
+          5,
+          7
+        ]
+      ],
+      "fail_tails": [
+        "JIZSJLOTIJLO"
+      ]
+    },
+    {
+      "source": [
+        null,
+        1
+      ],
+      "opener": [
+        "O",
+        0,
+        0,
+        true
+      ],
+      "coverage": 0.9333333333333333,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          5,
+          3
+        ],
+        [
+          "J",
+          5,
+          5
+        ],
+        [
+          "O",
+          5,
+          1
+        ],
+        [
+          "S",
+          5,
+          7
+        ],
+        [
+          "T",
+          5,
+          5
+        ],
+        [
+          "Z",
+          5,
+          7
+        ]
+      ],
+      "fail_tails": [
+        "JIZSJLOTIJLO",
+        "JSZLIJOTIJLO"
+      ]
+    },
+    {
+      "source": [
+        null,
+        1
+      ],
+      "opener": [
+        "O",
+        0,
+        5,
+        true
+      ],
+      "coverage": 0.8333333333333334,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          5,
+          4
+        ],
+        [
+          "J",
+          5,
+          4
+        ],
+        [
+          "S",
+          5,
+          8
+        ],
+        [
+          "T",
+          5,
+          3
+        ],
+        [
+          "Z",
+          5,
+          6
+        ]
+      ],
+      "fail_tails": [
+        "JIZSJLOTIJLO",
+        "JJSZILOTIJLO",
+        "JOZTIJLSIJLO",
+        "JTOSIJLZIJLO",
+        "JZSOIJLTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "J",
+        5
+      ],
+      "opener": [
+        "J",
+        0,
+        1,
+        true
+      ],
+      "coverage": 0.9666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "J",
+          1,
+          1
+        ],
+        [
+          "O",
+          1,
+          8
+        ],
+        [
+          "S",
+          1,
+          10
+        ],
+        [
+          "Z",
+          1,
+          10
+        ]
+      ],
+      "fail_tails": [
+        "TOZSSJLIOTZI"
+      ]
+    },
+    {
+      "source": [
+        "J",
+        5
+      ],
+      "opener": [
+        "J",
+        0,
+        2,
+        true
+      ],
+      "coverage": 0.9333333333333333,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "O",
+          1,
+          8
+        ],
+        [
+          "S",
+          1,
+          9
+        ],
+        [
+          "Z",
+          1,
+          11
+        ]
+      ],
+      "fail_tails": [
+        "TOZSSJLIOTZI",
+        "TSZOJOSILTZI"
+      ]
+    },
+    {
+      "source": [
+        "J",
+        5
+      ],
+      "opener": [
+        "S",
+        0,
+        5,
+        false
+      ],
+      "coverage": 0.6,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "O",
+          1,
+          4
+        ],
+        [
+          "S",
+          1,
+          6
+        ],
+        [
+          "T",
+          1,
+          2
+        ],
+        [
+          "Z",
+          1,
+          6
+        ]
+      ],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TOZSSJLIOTZI",
+        "TSOZLTZIJOSI",
+        "TSZOJOSILTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "TZSOSJLIOTZI"
+      ]
+    },
+    {
+      "source": [
+        "S",
+        5
+      ],
+      "opener": [
+        "O",
+        0,
+        0,
+        false
+      ],
+      "coverage": 0.9666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          16
+        ],
+        [
+          "Z",
+          1,
+          13
+        ]
+      ],
+      "fail_tails": [
+        "TOZSSJLIOTZI"
+      ]
+    },
+    {
+      "source": [
+        "S",
+        5
+      ],
+      "opener": [
+        "S",
+        0,
+        6,
+        true
+      ],
+      "coverage": 0.16666666666666666,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "Z",
+          1,
+          5
+        ]
+      ],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OSZTSJLIOTZI",
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "OZSTIJLOSTZI",
+        "OZSTTOSIJLZI",
+        "OZTSSJLIOTZI",
+        "STZOSJLIOTZI",
+        "SZTOJOSILTZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TOZSSJLIOTZI",
+        "TSOZLTZIJOSI",
+        "TSZOJOSILTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "TZSOSJLIOTZI",
+        "ZOSTLTZIJOSI",
+        "ZOTSJOSILTZI",
+        "ZSOTIJLOSTZI",
+        "ZSOTTOSIJLZI",
+        "ZSTOSJLIOTZI",
+        "ZTOSLTZIJOSI",
+        "ZTSOJOSILTZI"
+      ]
+    },
+    {
+      "source": [
+        "S",
+        5
+      ],
+      "opener": [
+        "O",
+        0,
+        4,
+        false
+      ],
+      "coverage": 0.0,
+      "tested": 30,
+      "exact": false,
+      "landing": [],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OSZTSJLIOTZI",
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "OZSTIJLOSTZI",
+        "OZSTTOSIJLZI",
+        "OZTSSJLIOTZI",
+        "SOTZLTZIJOSI",
+        "SOZTJOSILTZI",
+        "STOZIJLOSTZI",
+        "STOZTOSIJLZI",
+        "STZOSJLIOTZI",
+        "SZOTLTZIJOSI",
+        "SZTOJOSILTZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TOZSSJLIOTZI",
+        "TSOZLTZIJOSI",
+        "TSZOJOSILTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "TZSOSJLIOTZI",
+        "ZOSTLTZIJOSI",
+        "ZOTSJOSILTZI",
+        "ZSOTIJLOSTZI",
+        "ZSOTTOSIJLZI",
+        "ZSTOSJLIOTZI",
+        "ZTOSLTZIJOSI",
+        "ZTSOJOSILTZI"
+      ]
+    },
+    {
+      "source": [
+        "Z",
+        5
+      ],
+      "opener": [
+        "Z",
+        0,
+        7,
+        true
+      ],
+      "coverage": 1.0,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          19
+        ],
+        [
+          "Z",
+          1,
+          11
+        ]
+      ],
+      "fail_tails": []
+    },
+    {
+      "source": [
+        "Z",
+        5
+      ],
+      "opener": [
+        "L",
+        1,
+        8,
+        false
+      ],
+      "coverage": 0.7333333333333333,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          20
+        ],
+        [
+          "Z",
+          1,
+          2
+        ]
+      ],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OTSZLTZIJOSI",
+        "STOZIJLOSTZI",
+        "STOZTOSIJLZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TSOZLTZIJOSI"
+      ]
+    },
+    {
+      "source": [
+        "Z",
+        5
+      ],
+      "opener": [
+        "L",
+        0,
+        8,
+        false
+      ],
+      "coverage": 0.5,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "L",
+          1,
+          1
+        ],
+        [
+          "T",
+          1,
+          3
+        ],
+        [
+          "Z",
+          1,
+          11
+        ]
+      ],
+      "fail_tails": [
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "OZSTIJLOSTZI",
+        "OZSTTOSIJLZI",
+        "OZTSSJLIOTZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TOZSSJLIOTZI",
+        "TSOZLTZIJOSI",
+        "TSZOJOSILTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "ZOTSJOSILTZI",
+        "ZSTOSJLIOTZI",
+        "ZTOSLTZIJOSI"
+      ]
+    },
+    {
+      "source": [
+        "I",
+        5
+      ],
+      "opener": [
+        "I",
+        0,
+        4,
+        true
+      ],
+      "coverage": 1.0,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          15
+        ],
+        [
+          "Z",
+          1,
+          15
+        ]
+      ],
+      "fail_tails": []
+    },
+    {
+      "source": [
+        "I",
+        5
+      ],
+      "opener": [
+        "O",
+        0,
+        1,
+        false
+      ],
+      "coverage": 0.9333333333333333,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          13
+        ],
+        [
+          "Z",
+          1,
+          15
+        ]
+      ],
+      "fail_tails": [
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI"
+      ]
+    },
+    {
+      "source": [
+        "I",
+        5
+      ],
+      "opener": [
+        "O",
+        0,
+        2,
+        false
+      ],
+      "coverage": 0.7666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "Z",
+          1,
+          23
+        ]
+      ],
+      "fail_tails": [
+        "OTZSJOSILTZI",
+        "OZTSSJLIOTZI",
+        "TOZSSJLIOTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "ZOTSJOSILTZI",
+        "ZTOSLTZIJOSI"
+      ]
+    },
+    {
+      "source": [
+        "T",
+        5
+      ],
+      "opener": [
+        "T",
+        3,
+        4,
+        true
+      ],
+      "coverage": 1.0,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          14
+        ],
+        [
+          "Z",
+          1,
+          16
+        ]
+      ],
+      "fail_tails": []
+    },
+    {
+      "source": [
+        "T",
+        5
+      ],
+      "opener": [
+        "S",
+        0,
+        2,
+        false
+      ],
+      "coverage": 0.5333333333333333,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          5
+        ],
+        [
+          "Z",
+          1,
+          11
+        ]
+      ],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OSZTSJLIOTZI",
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "OZSTIJLOSTZI",
+        "OZSTTOSIJLZI",
+        "OZTSSJLIOTZI",
+        "SZTOJOSILTZI",
+        "TOZSSJLIOTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "ZSTOSJLIOTZI",
+        "ZTSOJOSILTZI"
+      ]
+    },
+    {
+      "source": [
+        "T",
+        5
+      ],
+      "opener": [
+        "T",
+        0,
+        3,
+        true
+      ],
+      "coverage": 0.4,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "O",
+          1,
+          9
+        ],
+        [
+          "Z",
+          1,
+          3
+        ]
+      ],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OSZTSJLIOTZI",
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "OZSTIJLOSTZI",
+        "OZSTTOSIJLZI",
+        "OZTSSJLIOTZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TOZSSJLIOTZI",
+        "TSOZLTZIJOSI",
+        "TSZOJOSILTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "TZSOSJLIOTZI",
+        "ZOTSJOSILTZI",
+        "ZTOSLTZIJOSI"
+      ]
+    },
+    {
+      "source": [
+        "O",
+        5
+      ],
+      "opener": [
+        "O",
+        0,
+        0,
+        true
+      ],
+      "coverage": 0.9666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          16
+        ],
+        [
+          "Z",
+          1,
+          13
+        ]
+      ],
+      "fail_tails": [
+        "TOZSSJLIOTZI"
+      ]
+    },
+    {
+      "source": [
+        "O",
+        5
+      ],
+      "opener": [
+        "S",
+        0,
+        6,
+        false
+      ],
+      "coverage": 0.16666666666666666,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "Z",
+          1,
+          5
+        ]
+      ],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OSZTSJLIOTZI",
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "OZSTIJLOSTZI",
+        "OZSTTOSIJLZI",
+        "OZTSSJLIOTZI",
+        "STZOSJLIOTZI",
+        "SZTOJOSILTZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TOZSSJLIOTZI",
+        "TSOZLTZIJOSI",
+        "TSZOJOSILTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "TZSOSJLIOTZI",
+        "ZOSTLTZIJOSI",
+        "ZOTSJOSILTZI",
+        "ZSOTIJLOSTZI",
+        "ZSOTTOSIJLZI",
+        "ZSTOSJLIOTZI",
+        "ZTOSLTZIJOSI",
+        "ZTSOJOSILTZI"
+      ]
+    },
+    {
+      "source": [
+        "O",
+        5
+      ],
+      "opener": [
+        "S",
+        0,
+        4,
+        false
+      ],
+      "coverage": 0.1,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "S",
+          1,
+          1
+        ],
+        [
+          "Z",
+          1,
+          2
+        ]
+      ],
+      "fail_tails": [
+        "OSTZIJLOSTZI",
+        "OSTZTOSIJLZI",
+        "OTSZLTZIJOSI",
+        "OTZSJOSILTZI",
+        "OZTSSJLIOTZI",
+        "SOTZLTZIJOSI",
+        "SOZTJOSILTZI",
+        "STOZIJLOSTZI",
+        "STOZTOSIJLZI",
+        "STZOSJLIOTZI",
+        "SZOTLTZIJOSI",
+        "SZTOJOSILTZI",
+        "TOSZIJLOSTZI",
+        "TOSZTOSIJLZI",
+        "TOZSSJLIOTZI",
+        "TSOZLTZIJOSI",
+        "TSZOJOSILTZI",
+        "TZOSIJLOSTZI",
+        "TZOSTOSIJLZI",
+        "TZSOSJLIOTZI",
+        "ZOSTLTZIJOSI",
+        "ZOTSJOSILTZI",
+        "ZSOTIJLOSTZI",
+        "ZSOTTOSIJLZI",
+        "ZSTOSJLIOTZI",
+        "ZTOSLTZIJOSI",
+        "ZTSOJOSILTZI"
+      ]
+    },
+    {
+      "source": [
+        "Z",
+        1
+      ],
+      "opener": [
+        "Z",
+        0,
+        4,
+        true
+      ],
+      "coverage": 0.8666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          2
+        ],
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "L",
+          4,
+          1
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          5
+        ],
+        [
+          "T",
+          4,
+          4
+        ],
+        [
+          "Z",
+          4,
+          10
+        ]
+      ],
+      "fail_tails": [
+        "ZIZSJLOTIJLO",
+        "ZSTIJLOZIJLO",
+        "ZTIZJLOSIJLO",
+        "ZTOSIJLZIJLO"
+      ]
+    },
+    {
+      "source": [
+        "Z",
+        1
+      ],
+      "opener": [
+        "Z",
+        0,
+        5,
+        true
+      ],
+      "coverage": 0.8,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          2
+        ],
+        [
+          "J",
+          4,
+          1
+        ],
+        [
+          "L",
+          4,
+          1
+        ],
+        [
+          "O",
+          4,
+          3
+        ],
+        [
+          "S",
+          4,
+          6
+        ],
+        [
+          "T",
+          4,
+          3
+        ],
+        [
+          "Z",
+          4,
+          8
+        ]
+      ],
+      "fail_tails": [
+        "IIZSJLOTIJLO",
+        "ZIOZJLSTIJLO",
+        "ZIZSJLOTIJLO",
+        "ZJOSILTZIJLO",
+        "ZLTZIJOSIJLO",
+        "ZZOJILSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "Z",
+        1
+      ],
+      "opener": [
+        "Z",
+        0,
+        3,
+        true
+      ],
+      "coverage": 0.6333333333333333,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          3
+        ],
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          4
+        ],
+        [
+          "T",
+          4,
+          2
+        ],
+        [
+          "Z",
+          4,
+          8
+        ]
+      ],
+      "fail_tails": [
+        "IIZSJLOTIJLO",
+        "ZIOZJLSTIJLO",
+        "ZIZSJLOTIJLO",
+        "ZJOSILTZIJLO",
+        "ZJZLIOSTIJLO",
+        "ZSJLIOTZIJLO",
+        "ZSTIJLOZIJLO",
+        "ZTIZJLOSIJLO",
+        "ZTOSIJLZIJLO",
+        "ZZIOJLSTIJLO",
+        "ZZOJILSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "S",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        3,
+        false
+      ],
+      "coverage": 0.8666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "J",
+          4,
+          3
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          11
+        ],
+        [
+          "T",
+          4,
+          1
+        ],
+        [
+          "Z",
+          4,
+          9
+        ]
+      ],
+      "fail_tails": [
+        "SIZSJLOTIJLO",
+        "SJOSILTZIJLO",
+        "SJZLIOSTIJLO",
+        "STOSIJLZIJLO"
+      ]
+    },
+    {
+      "source": [
+        "S",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        7,
+        false
+      ],
+      "coverage": 0.7,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "O",
+          4,
+          1
+        ],
+        [
+          "S",
+          4,
+          8
+        ],
+        [
+          "T",
+          4,
+          1
+        ],
+        [
+          "Z",
+          4,
+          9
+        ]
+      ],
+      "fail_tails": [
+        "SIOZJLSTIJLO",
+        "SIZSJLOTIJLO",
+        "SJOSILTZIJLO",
+        "STOSIJLZIJLO",
+        "SZOJILSTIJLO",
+        "ZIZSJLOTIJLO",
+        "ZJOSILTZIJLO",
+        "ZTOSIJLZIJLO",
+        "ZZOJILSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "S",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        4,
+        false
+      ],
+      "coverage": 0.5666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          1
+        ],
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "O",
+          4,
+          3
+        ],
+        [
+          "S",
+          4,
+          8
+        ],
+        [
+          "T",
+          4,
+          1
+        ],
+        [
+          "Z",
+          4,
+          2
+        ]
+      ],
+      "fail_tails": [
+        "SIOZJLSTIJLO",
+        "SIZSJLOTIJLO",
+        "SJOSILTZIJLO",
+        "SOTLIJSZIJLO",
+        "SSTIJLOZIJLO",
+        "STIZJLOSIJLO",
+        "STOSIJLZIJLO",
+        "SZIOJLSTIJLO",
+        "SZOJILSTIJLO",
+        "ZIOZJLSTIJLO",
+        "ZJOSILTZIJLO",
+        "ZTIZJLOSIJLO",
+        "ZZOJILSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "J",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        3,
+        false
+      ],
+      "coverage": 0.8333333333333334,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          1
+        ],
+        [
+          "J",
+          4,
+          1
+        ],
+        [
+          "L",
+          4,
+          1
+        ],
+        [
+          "S",
+          4,
+          10
+        ],
+        [
+          "T",
+          4,
+          2
+        ],
+        [
+          "Z",
+          4,
+          10
+        ]
+      ],
+      "fail_tails": [
+        "SIZSJLOTIJLO",
+        "SZOJILSTIJLO",
+        "ZIZSJLOTIJLO",
+        "ZLTZIJOSIJLO",
+        "ZZOJILSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "J",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        5,
+        false
+      ],
+      "coverage": 0.8333333333333334,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          2
+        ],
+        [
+          "J",
+          4,
+          1
+        ],
+        [
+          "L",
+          4,
+          1
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          8
+        ],
+        [
+          "T",
+          4,
+          1
+        ],
+        [
+          "Z",
+          4,
+          10
+        ]
+      ],
+      "fail_tails": [
+        "SIOZJLSTIJLO",
+        "SIZSJLOTIJLO",
+        "ZIZSJLOTIJLO",
+        "ZJOSILTZIJLO",
+        "ZZOJILSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "J",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        6,
+        false
+      ],
+      "coverage": 0.8,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "J",
+          4,
+          3
+        ],
+        [
+          "L",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          10
+        ],
+        [
+          "T",
+          4,
+          1
+        ],
+        [
+          "Z",
+          4,
+          8
+        ]
+      ],
+      "fail_tails": [
+        "SIOZJLSTIJLO",
+        "SZIOJLSTIJLO",
+        "SZOJILSTIJLO",
+        "ZIOZJLSTIJLO",
+        "ZIZSJLOTIJLO",
+        "ZZIOJLSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "O",
+        1
+      ],
+      "opener": [
+        "O",
+        0,
+        0,
+        true
+      ],
+      "coverage": 0.9666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          1
+        ],
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "L",
+          4,
+          3
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          10
+        ],
+        [
+          "T",
+          4,
+          2
+        ],
+        [
+          "Z",
+          4,
+          9
+        ]
+      ],
+      "fail_tails": [
+        "STOSIJLZIJLO"
+      ]
+    },
+    {
+      "source": [
+        "O",
+        1
+      ],
+      "opener": [
+        "O",
+        0,
+        8,
+        true
+      ],
+      "coverage": 0.9,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "J",
+          4,
+          3
+        ],
+        [
+          "L",
+          4,
+          3
+        ],
+        [
+          "O",
+          4,
+          3
+        ],
+        [
+          "S",
+          4,
+          10
+        ],
+        [
+          "T",
+          4,
+          1
+        ],
+        [
+          "Z",
+          4,
+          7
+        ]
+      ],
+      "fail_tails": [
+        "SIZSJLOTIJLO",
+        "STIZJLOSIJLO",
+        "STOSIJLZIJLO"
+      ]
+    },
+    {
+      "source": [
+        "O",
+        1
+      ],
+      "opener": [
+        "O",
+        0,
+        5,
+        true
+      ],
+      "coverage": 0.8,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          2
+        ],
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "L",
+          4,
+          2
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          8
+        ],
+        [
+          "T",
+          4,
+          1
+        ],
+        [
+          "Z",
+          4,
+          7
+        ]
+      ],
+      "fail_tails": [
+        "SIOZJLSTIJLO",
+        "SIZSJLOTIJLO",
+        "SSTIJLOZIJLO",
+        "STIZJLOSIJLO",
+        "STOSIJLZIJLO",
+        "SZIOJLSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "T",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        3,
+        false
+      ],
+      "coverage": 0.9666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "L",
+          4,
+          1
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          13
+        ],
+        [
+          "T",
+          4,
+          2
+        ],
+        [
+          "Z",
+          4,
+          9
+        ]
+      ],
+      "fail_tails": [
+        "SIOZJLSTIJLO"
+      ]
+    },
+    {
+      "source": [
+        "T",
+        1
+      ],
+      "opener": [
+        "T",
+        0,
+        5,
+        true
+      ],
+      "coverage": 0.8666666666666667,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "I",
+          4,
+          1
+        ],
+        [
+          "J",
+          4,
+          4
+        ],
+        [
+          "L",
+          4,
+          1
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          7
+        ],
+        [
+          "T",
+          4,
+          2
+        ],
+        [
+          "Z",
+          4,
+          9
+        ]
+      ],
+      "fail_tails": [
+        "SIZSJLOTIJLO",
+        "STIZJLOSIJLO",
+        "STOSIJLZIJLO",
+        "ZTOSIJLZIJLO"
+      ]
+    },
+    {
+      "source": [
+        "T",
+        1
+      ],
+      "opener": [
+        "S",
+        0,
+        5,
+        false
+      ],
+      "coverage": 0.8333333333333334,
+      "tested": 30,
+      "exact": false,
+      "landing": [
+        [
+          "J",
+          4,
+          2
+        ],
+        [
+          "L",
+          4,
+          2
+        ],
+        [
+          "O",
+          4,
+          2
+        ],
+        [
+          "S",
+          4,
+          6
+        ],
+        [
+          "T",
+          4,
+          3
+        ],
+        [
+          "Z",
+          4,
+          10
+        ]
+      ],
+      "fail_tails": [
+        "SIOZJLSTIJLO",
+        "SIZSJLOTIJLO",
+        "STOSIJLZIJLO",
+        "ZIZSJLOTIJLO",
+        "ZTOSIJLZIJLO"
+      ]
+    }
+  ]
+}

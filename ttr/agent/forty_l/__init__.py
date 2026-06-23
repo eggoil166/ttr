@@ -1,9 +1,48 @@
-"""Importable alias for the 40 LINES agent package."""
+"""40 LINES agent entry points."""
 
-from importlib import import_module
+from ..cost import (
+    DEFAULT_HANDLING,
+    WESTL_HANDLING,
+    HandlingProfile,
+    frame_cost,
+    keypress_cost,
+    replay_inputs,
+)
+from ..heuristic import DEFAULT_WEIGHTS, OPTIMIZED_40L_WEIGHTS, HeuristicWeights
+from ..input_planner import LegalLock, cached_legal_locks, legal_locks
+from ..search import astar_40l_quad, beam_search_40l_any, beam_search_baseline
+from ..seed_play import SeedPlayConfig, build_seed_frames
+from ..sprint import (
+    PLAYER_PREVIEW_PIECES,
+    SprintResult,
+    SprintSession,
+    apply_agent_lock,
+    choose_agent_lock,
+    visible_player_board,
+)
 
-_forty_l = import_module("ttr.agent.40l")
-
-__all__ = list(_forty_l.__all__)
-
-globals().update({name: getattr(_forty_l, name) for name in __all__})
+__all__ = [
+    "DEFAULT_HANDLING",
+    "WESTL_HANDLING",
+    "HandlingProfile",
+    "frame_cost",
+    "keypress_cost",
+    "replay_inputs",
+    "DEFAULT_WEIGHTS",
+    "OPTIMIZED_40L_WEIGHTS",
+    "HeuristicWeights",
+    "LegalLock",
+    "cached_legal_locks",
+    "legal_locks",
+    "astar_40l_quad",
+    "beam_search_40l_any",
+    "beam_search_baseline",
+    "SeedPlayConfig",
+    "build_seed_frames",
+    "PLAYER_PREVIEW_PIECES",
+    "SprintResult",
+    "SprintSession",
+    "apply_agent_lock",
+    "choose_agent_lock",
+    "visible_player_board",
+]

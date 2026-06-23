@@ -75,6 +75,7 @@ def clone_board(board: Board) -> Board:
     clone._queue = list(board._queue)
     clone.hold = board.hold
     clone.hold_used = board.hold_used
+    clone.pieces_dealt = board.pieces_dealt
     clone.pieces_placed = board.pieces_placed
     clone.lines_cleared = board.lines_cleared
     clone.drop_score_points = board.drop_score_points
@@ -100,11 +101,19 @@ def clone_board(board: Board) -> Board:
     return clone
 
 
-def replay_inputs(board: Board, inputs: Iterable[str]) -> Board:
+def replay_inputs(
+    board: Board,
+    inputs: Iterable[str],
+    *,
+    handling: HandlingProfile = DEFAULT_HANDLING,
+) -> Board:
     """Return a cloned board after applying input names in order."""
     clone = clone_board(board)
     for key in inputs:
-        clone.apply_key(key)
+        if key == "softDrop" and handling.sdf == 41:
+            clone.sonic_drop()
+        else:
+            clone.apply_key(key)
     return clone
 
 

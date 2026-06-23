@@ -1,0 +1,38 @@
+{
+  "entries": [
+    {
+      "action": {
+        "col": 0,
+        "guaranteed": false,
+        "inputs": [
+          "hold",
+          "moveLeft",
+          "moveLeft",
+          "moveLeft",
+          "moveLeft",
+          "hardDrop"
+        ],
+        "piece": "O",
+        "rot": 0,
+        "route_name": null,
+        "row": 39,
+        "source": "exact-coverage-opener:207/210"
+      },
+      "exact_reentries": 0,
+      "family_reentries": 0,
+      "lines_cleared": 4,
+      "lock_count": 10,
+      "loop_reentry": false,
+      "observation": {
+        "current": "T",
+        "hold": null,
+        "next_queue_bag_index": 1,
+        "preview": "OSILZ"
+      },
+      "phase_reentries": 0,
+      "recovery": "pc",
+      "start_bag_index": 1
+    }
+  ],
+  "schema": "ttr.blitz.policy.v1"
+}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from math import ceil
 
 from ttr.board import Board, LockMetadata, SpinKind
 
@@ -81,16 +82,28 @@ LEVEL_LINE_TOTALS: tuple[int, ...] = (
     228,
     260,
 )
+DOCUMENTED_LEVEL_LINE_LIMIT = LEVEL_LINE_TOTALS[-1]
+
+
+def uses_inferred_level_extension(total_lines: int) -> bool:
+    """Whether scoring depends on levels beyond the published BLITZ table."""
+    return total_lines >= DOCUMENTED_LEVEL_LINE_LIMIT
 
 
 def level_for_total_lines(total_lines: int) -> int:
-    """Return the BLITZ level reached after clearing `total_lines` lines."""
+    """Return the modeled BLITZ level reached after clearing `total_lines` lines.
+
+    Thresholds through level 15 are published by the TETR.IO wiki. Higher
+    thresholds extend the same 2.1-lines-per-level rule and require external
+    replay or engine validation before being considered authoritative.
+    """
     level = 1
-    for index, threshold in enumerate(LEVEL_LINE_TOTALS[1:], start=2):
+    threshold = 0
+    while True:
+        threshold += ceil(2.1 * level - 1e-9)
         if total_lines < threshold:
             return level
-        level = index
-    return level
+        level += 1
 
 
 def base_action_points(lines_cleared: int, spin_kind: SpinKind = SpinKind.NONE) -> int:

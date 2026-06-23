@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from math import floor
 
 from . import board as board_mod
+from .agent.blitz_score import level_for_total_lines
 from .prng import generate_sequence
 from .replay import KeyEvent, Replay
 
@@ -16,25 +17,6 @@ BOARD_WIDTH = 10
 LOCK_TIME_FRAMES = 30.0
 DROP_FRACTION_THRESHOLD = 0.04
 SPAWN_SOFT_DROP_FRACTION_THRESHOLD = 1.0 / 30.0
-BLITZ_LEVEL_TOTALS = (
-    0,
-    3,
-    8,
-    15,
-    24,
-    35,
-    48,
-    63,
-    80,
-    99,
-    120,
-    144,
-    170,
-    198,
-    228,
-    260,
-)
-
 @dataclass(frozen=True)
 class FrameState:
     frame: int
@@ -370,18 +352,10 @@ class ReplaySimulator:
         )
         self.right_shift.arr = float(self.replay.handling.arr)
 
-    def _blitz_level(self) -> int:
-        level = 1
-        for index, threshold in enumerate(BLITZ_LEVEL_TOTALS[1:], start=2):
-            if self.board.lines_cleared < threshold:
-                return level
-            level = index
-        return level
-
     def _gravity_g(self) -> float:
         if self.replay.gamemode != "blitz" or not self.replay.levels:
             return 0.0
-        level = self._blitz_level()
+        level = level_for_total_lines(self.board.lines_cleared)
         base = self.replay.levelgbase
         speed = self.replay.levelgspeed
         denom = max(1e-9, base - (level - 1) * speed) ** (level - 1)

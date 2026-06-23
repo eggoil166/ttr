@@ -1,3 +1,8 @@
 *.venv
 *.pyc
 __pycache__
+ttr/agent/blitz/pc_core/target/
+# Transient diagnostic run logs (findings captured in docs/memory)
+*.out.txt
+*.progress.txt
+*.err.txt
