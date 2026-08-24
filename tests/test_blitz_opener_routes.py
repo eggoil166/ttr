@@ -546,6 +546,61 @@ class OpenerRouteWiringTest(unittest.TestCase):
         self.assertEqual(policy.pc_funnel.route_commit, 1)
         self.assertEqual(policy.pc_funnel.route_bail, 0)
 
+    def test_a_broken_library_is_distinguishable_from_no_library(self) -> None:
+        # The point of the separate counter. Task 9 reads this feature off the
+        # funnel; if a library that generated wrong looked exactly like
+        # opener_route_library=None, the failure would present as "the feature
+        # did nothing" and the library's keys are the last place anyone looks.
+        board = _osilz_board()
+        broken = PcTransitionLibrary(
+            (
+                PcRoute(
+                    name="unkeyed",
+                    targets=_two_step_route(board).targets,
+                    start_observation=None,
+                ),
+            )
+        )
+        with_broken = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=broken)
+        )
+        without_library = RecoveryPolicy.with_defaults(_cheap_pc())
+
+        with_broken.choose(board, score_state=None)
+        without_library.choose(board, score_state=None)
+
+        self.assertEqual(with_broken.pc_funnel.route_miss_unkeyed, 1)
+        self.assertEqual(with_broken.pc_funnel.route_commit, 0)
+        # Disabled is not broken, and must not look broken.
+        self.assertEqual(without_library.pc_funnel.route_miss_unkeyed, 0)
+        self.assertEqual(without_library.pc_funnel.route_miss_setup, 0)
+        self.assertNotEqual(
+            with_broken.pc_funnel.items(),
+            without_library.pc_funnel.items(),
+        )
+
+    def test_an_empty_targets_route_is_the_same_library_defect(self) -> None:
+        board = _osilz_board()
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary(
+                    (
+                        PcRoute(
+                            name="no-targets",
+                            targets=(),
+                            start_observation=_route_observation(board),
+                        ),
+                    )
+                )
+            )
+        )
+
+        policy.choose(board, score_state=None)
+
+        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_commit, 0)
+
     def test_a_rejected_candidate_is_a_setup_miss_not_a_bail(self) -> None:
         # route_bail must mean "a live route was abandoned mid-execution". A
         # candidate whose first target will not resolve was never committed, so
@@ -575,6 +630,7 @@ class OpenerRouteWiringTest(unittest.TestCase):
         self.assertTrue(decision is None or decision.source != "pc-route")
         self.assertEqual(policy.pc_funnel.route_bail, 0)
         self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 0)
         self.assertEqual(policy.pc_funnel.route_commit, 0)
         self.assertIsNone(policy._commitment_state.route)
 
@@ -606,6 +662,7 @@ class OpenerRouteWiringTest(unittest.TestCase):
         self.assertEqual(policy.pc_funnel.route_bail, 0)
         # A library defect, not a lookup outcome: not a setup miss.
         self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 1)
 
     def test_no_matching_route_falls_through(self) -> None:
         board = _osilz_board()
@@ -633,6 +690,9 @@ class OpenerRouteWiringTest(unittest.TestCase):
         self.assertIsNone(policy._commitment_state.route)
         self.assertEqual(policy.pc_funnel.route_commit, 0)
         self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
+        # A key that simply does not match is an expected outcome, not a
+        # broken library.
+        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 0)
 
     def test_the_all_clear_reset_runs_before_a_new_commitment(self) -> None:
         # Ordering guard. Committing ahead of the empty-board reset returns

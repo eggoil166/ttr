@@ -236,6 +236,13 @@ class PcFunnel:
     # should be near zero once every ordering is covered.
     route_miss_setup: int = 0
     route_miss_completion: int = 0
+    # Distinct from route_miss_setup on purpose. A setup miss means the library
+    # was consulted and had nothing for this observation, which is expected. An
+    # unkeyed miss means the library returned candidates and every one was
+    # defective, which is never expected: it is a generation bug. Merged, a
+    # library that generated wrong would be indistinguishable from no library
+    # at all, and the failure would present as "the feature did nothing".
+    route_miss_unkeyed: int = 0
 
     def items(self) -> tuple[tuple[str, int], ...]:
         # Declaration order keeps the funnel readable in logs (gate -> solve).
@@ -560,11 +567,14 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
                 return emitted
             state.funnel.route_bail = bails
         # _emit_route has already dropped any candidate that failed to resolve,
-        # so the state is clean; fall through to the existing search. A lookup
-        # answered only by defective routes -- unkeyed, or with no targets --
-        # is a library defect rather than a lookup outcome, and is not a miss.
+        # so the state is clean; fall through to the existing search. Which
+        # counter records that depends on why: an empty or exhausted lookup is
+        # an expected setup miss, whereas a lookup answered only by defective
+        # routes -- unkeyed, or with no targets -- means the library is broken.
         if keyed or not candidates:
             state.funnel.route_miss_setup += 1
+        else:
+            state.funnel.route_miss_unkeyed += 1
     if at_empty:
         choice = choose_rust_pc_lock(
             board,
