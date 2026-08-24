@@ -9,9 +9,13 @@ from ttr.agent.blitz.patterns import (
     pc_target_to_data,
 )
 from ttr.agent.blitz.route_exec import (
+    RouteValidationError,
+    board_is_empty,
     replay_route,
     resolve_target,
+    route_reaches_empty,
     target_from_lock,
+    validate_routes,
 )
 from ttr.agent.input_planner import cached_legal_locks, legal_locks
 from ttr.board import SpinKind
@@ -180,3 +184,26 @@ class ResolveTargetDiscriminationTest(unittest.TestCase):
         self.assertEqual(resolved.final_row, lock.final_row)
         self.assertEqual(resolved.final_col, lock.final_col)
         self.assertIs(resolved.board.lock_metadata[-1].spin_kind, SpinKind.MINI)
+
+
+class RouteGateTest(unittest.TestCase):
+    def test_fresh_board_is_empty(self) -> None:
+        self.assertTrue(board_is_empty(_osilz_board()))
+
+    def test_board_with_one_lock_is_not_empty(self) -> None:
+        board = _osilz_board()
+        placed = cached_legal_locks(board)[0].board
+        self.assertFalse(board_is_empty(placed))
+
+    def test_route_that_does_not_clear_fails_the_gate(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        route = PcRoute(name="one-piece", targets=(target_from_lock(lock),))
+        self.assertFalse(route_reaches_empty(board, route))
+
+    def test_validate_routes_raises_on_a_non_clearing_route(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        route = PcRoute(name="one-piece", targets=(target_from_lock(lock),))
+        with self.assertRaises(RouteValidationError):
+            validate_routes(lambda _route: _osilz_board(), (route,))

@@ -15,7 +15,9 @@ over it, since those helpers are underscore-private to ``patterns``.
 
 from __future__ import annotations
 
-from ttr.board import Board
+from collections.abc import Callable, Iterable
+
+from ttr.board import BOARD_COLS, BOARD_ROWS, Board
 
 from ..cost import DEFAULT_HANDLING, HandlingProfile
 from ..input_planner import LegalLock
@@ -80,3 +82,53 @@ def replay_route(
             return None
         current = lock.board
     return current
+
+
+class RouteValidationError(Exception):
+    """A route in a generated library does not actually perfect-clear."""
+
+
+def board_is_empty(board: Board) -> bool:
+    """True when no cell on the board is occupied."""
+    return not any(
+        board.grid[row][col]
+        for row in range(BOARD_ROWS)
+        for col in range(BOARD_COLS)
+    )
+
+
+def route_reaches_empty(
+    board: Board,
+    route: PcRoute,
+    *,
+    allow_hold: bool = True,
+    handling: HandlingProfile = DEFAULT_HANDLING,
+) -> bool:
+    """True when replaying every target leaves a genuinely empty board."""
+    result = replay_route(board, route, allow_hold=allow_hold, handling=handling)
+    return result is not None and board_is_empty(result)
+
+
+def validate_routes(
+    board_for: Callable[[PcRoute], Board],
+    routes: Iterable[PcRoute],
+    *,
+    allow_hold: bool = True,
+    handling: HandlingProfile = DEFAULT_HANDLING,
+) -> tuple[PcRoute, ...]:
+    """Return the routes, having proved each one empties its starting board.
+
+    ``board_for`` builds the board a route claims to start from. A route that
+    does not empty that board indicates a generator or coordinate bug and is
+    raised rather than skipped: silently dropping it would hide the bug.
+    """
+    checked: list[PcRoute] = []
+    for route in routes:
+        if not route_reaches_empty(
+            board_for(route), route, allow_hold=allow_hold, handling=handling
+        ):
+            raise RouteValidationError(
+                f"route {route.name!r} does not perfect-clear its start board"
+            )
+        checked.append(route)
+    return tuple(checked)
