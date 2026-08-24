@@ -243,10 +243,28 @@ class PcFunnel:
     route_miss_setup: int = 0
     # Split out of route_miss_setup, which conflated two causes demanding
     # opposite fixes. A setup miss is a coverage gap: the library holds no
-    # route keyed to this bag, so generate more. This is a correctness bug: a
-    # route WAS keyed to this bag and its first target would not resolve on the
-    # board it was keyed to, which points at the coordinate bridge or the hold
-    # discipline. Reading a low completion rate needs them apart.
+    # route keyed to this observation, so generate more. This is the other
+    # thing entirely -- the library DID hold a keyed, well-formed route and it
+    # is not executable from this board. Reading a low completion rate needs
+    # them apart, and this one always wants a look.
+    #
+    # Not executable means different things at the two stages, deliberately
+    # merged because the response to both is the same -- go and look:
+    #   stage 1: the first target would not resolve on the board the route was
+    #     keyed to, which points at the coordinate bridge or the hold
+    #     discipline;
+    #   stage 2: the route would not replay all the way to an empty board.
+    #     Since a library is validated at build time (route_exec.validate_routes
+    #     raises unless every route empties its own start board), that usually
+    #     means the live board is not the residue the route was keyed to -- e.g.
+    #     stage 1 landed one lock short and left the queue reading like the
+    #     residue anyway. A generator that emitted a bad route reads the same,
+    #     and the two are told apart by whether stage 1 also reported clean.
+    #
+    # Charging both to one counter costs a line of interpretation. Charging
+    # the stage-2 case to nothing -- the shape this had briefly -- cost stage 2
+    # its only executability signal: a systematically wrong residue would show
+    # every counter at zero and read exactly like a stage that never ran.
     route_miss_unresolvable: int = 0
     # Stage-2 coverage gap: the completion library holds no route for the bag-2
     # ordering that turned up. This is the PCO's genuine ~15% failure rate and
@@ -449,8 +467,11 @@ def _commit_library_route(
     ``routes_for_observation`` matches on the queue alone, so a board that
     merely shares an observation with the residue reaches a route built for a
     different board -- and since committing validates only ``targets[0]``, it
-    would place a piece or two and then bail. Stage 1 must NOT use it: a setup
-    route is six of the opener's ten pieces and leaves a residue by design.
+    would place a piece or two and then bail. A candidate it rejects is charged
+    to ``route_miss_unresolvable``, the same counter a stage-1 route that will
+    not resolve gets: both say the library had something keyed here and it does
+    not run. Stage 1 must NOT use the check -- a setup route is six of the
+    opener's ten pieces and leaves a residue by design.
 
     Returns ``(emitted, coverage_gap)``. ``emitted`` is the committed route's
     first lock or ``None``; ``coverage_gap`` is True only when the library held
@@ -475,9 +496,10 @@ def _commit_library_route(
     state.funnel.route_miss_defective += len(candidates) - len(keyed)
     # A library is validated at build time (route_exec.validate_routes raises
     # unless every route empties its own start board), so a route that will not
-    # reach empty HERE is not a broken route -- it is the right route for a
-    # different board. That is neither a coverage gap nor a generator bug, so it
-    # is dropped silently rather than charged to a counter it would misname.
+    # reach empty HERE is usually the right route for a different board rather
+    # than a broken one. It is not a coverage gap either way, and it is charged
+    # to route_miss_unresolvable below -- see that field for why both readings
+    # share one counter.
     runnable = (
         tuple(
             candidate
@@ -509,18 +531,22 @@ def _commit_library_route(
     # _emit_route has already dropped any candidate that failed to resolve, so
     # the state is clean. Which counter records the miss depends on why it
     # missed.
-    if runnable:
-        # A route was keyed to this board, survived every filter, and still
-        # would not replay on it. Under require_all_clear this is unreachable
-        # -- reaching empty already resolved every target -- so in practice it
-        # reports stage 1 only.
+    if keyed:
+        # A keyed, well-formed route existed and none of them turned out to be
+        # executable from this board -- either rejected by the all-clear filter
+        # above, or accepted by it and then unable to emit. Deliberately keyed
+        # off `keyed` and not `runnable`: with require_all_clear on, everything
+        # in `runnable` has already replayed, so a `runnable` test could never
+        # fire at stage 2 and the filter would silently swallow the one signal
+        # stage 2 has that its residue is not the one the library expects.
         state.funnel.route_miss_unresolvable += 1
     elif not candidates:
         # Nothing keyed to this observation at all: a coverage gap. The caller
         # names the counter, because the two stages disagree about what it means.
         return None, True
-    # Otherwise every candidate was defective or built for another board, both
-    # handled above; neither is a coverage gap and neither may inflate one.
+    # Otherwise every candidate was defective, already charged above; that is
+    # neither a coverage gap nor an executability failure and must inflate
+    # neither.
     return None, False
 
 

@@ -1125,7 +1125,9 @@ class CompletionHandoffTest(unittest.TestCase):
         self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
         self.assertEqual(policy.pc_funnel.route_miss_completion, 0)
 
-    def test_a_keyed_route_that_would_not_empty_this_board_is_refused(self) -> None:
+    def test_a_route_that_would_not_empty_this_board_is_refused_and_reported(
+        self,
+    ) -> None:
         # The pre-filter guards frequency, not identity. PcRoute carries no
         # board key and routes_for_observation matches on the queue alone, so a
         # board that merely shares an observation reaches a route built for a
@@ -1152,11 +1154,16 @@ class CompletionHandoffTest(unittest.TestCase):
         self.assertIsNone(state.route)
         self.assertEqual(state.funnel.route_commit, 0)
         self.assertEqual(state.funnel.route_bail, 0)
-        # A library is validated at build time, so a route that will not empty
-        # THIS board is the right route for another board -- not a thin
-        # library, not a generator bug, not a malformed route.
+        # Refused, and REPORTED. The library held a keyed, well-formed route
+        # for this observation and it will not run here, which is the one
+        # signal stage 2 has that its residue is not the residue the library
+        # was built for -- a setup that systematically lands a lock short
+        # would otherwise show every counter at zero and read exactly like a
+        # stage that never ran.
+        self.assertEqual(state.funnel.route_miss_unresolvable, 1)
+        # Not a coverage gap: the library was not thin, it was pointed at the
+        # wrong board. And not malformed -- the route is well-formed.
         self.assertEqual(state.funnel.route_miss_completion, 0)
-        self.assertEqual(state.funnel.route_miss_unresolvable, 0)
         self.assertEqual(state.funnel.route_miss_defective, 0)
         self.assertFalse(state.completion_missed)
 
