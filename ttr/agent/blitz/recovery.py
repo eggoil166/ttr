@@ -12,7 +12,7 @@ from .value_eval import covered_cells
 from .value_policy import ValueConfig, choose_value_lock
 from .pc_feasibility import FeasibilityMode, pc_feasible, pc_funnel_levels
 from .patterns import PcRoute, PcTransitionLibrary, _route_observation
-from .route_exec import resolve_target
+from .route_exec import resolve_target, route_reaches_empty
 from .rust_core import (
     DEFAULT_RUST_PC_SIGNATURES,
     choose_rust_pc_bridge_lock,
@@ -250,7 +250,16 @@ class PcFunnel:
     route_miss_unresolvable: int = 0
     # Stage-2 coverage gap: the completion library holds no route for the bag-2
     # ordering that turned up. This is the PCO's genuine ~15% failure rate and
-    # is EXPECTED; a nonzero count here is not a bug report.
+    # is EXPECTED; a nonzero count here is not a bug report. Unlike the two
+    # counters around it this one is a RATE, not a health signal, so it is
+    # latched to one charge per residue (_CommitmentState.completion_missed):
+    # the lookup re-fires every piece while the board stays PC-able, and an
+    # unlatched charge would scale with how long the residue survives rather
+    # than with how often the opener failed. Reading it as a rate is only
+    # sound when route_miss_defective is 0 -- a lookup answered entirely by
+    # malformed routes charges neither miss bucket, so a broken library makes
+    # this read a false zero, which is worse than reading high. Assert
+    # route_miss_defective == 0 before computing any rate from this.
     route_miss_completion: int = 0
     # Neither a coverage gap nor a replay failure: the library handed back a
     # malformed route -- no start_observation (filed under _unkeyed) or no
@@ -293,6 +302,12 @@ class _CommitmentState:
     # advances at emit, but a caller may discard the decision, so the board
     # is cross-checked rather than trusted. None = nothing emitted yet.
     route_lock_count: int | None = None
+    # True once this residue has been charged a stage-2 coverage gap. The
+    # lookup itself is deliberately NOT latched -- a later piece may still
+    # match a completion the current one does not -- only the charge is, so
+    # route_miss_completion counts residues that went uncompleted rather than
+    # pieces that happened to be played while one did.
+    completion_missed: bool = False
     funnel: PcFunnel = field(default_factory=PcFunnel)
 
 
@@ -417,21 +432,30 @@ def _commit_library_route(
     config: RecoveryConfig,
     library: "PcTransitionLibrary",
     *,
-    coverage_gap_counter: str,
+    require_all_clear: bool = False,
 ):
     """Commit the first route ``library`` holds for ``board`` that replays on it.
 
-    Both opener stages consult a library exactly this way and differ in one
-    thing only: which counter a coverage gap is charged to. Stage 1 charges
-    ``route_miss_setup`` -- the bag-1 library is incomplete and the fix is to
-    generate more. Stage 2 charges ``route_miss_completion`` -- the PCO's
-    genuine ~15%, where there is nothing to fix. The other two miss causes mean
-    the same thing at either stage and are charged here rather than passed out:
-    a defective route is a generator bug wherever it appears, and a keyed route
-    that will not replay is a correctness bug wherever it appears.
+    Both opener stages consult a library exactly this way. The two miss causes
+    charged here mean the same thing at either stage -- a defective route is a
+    generator bug wherever it appears, and a keyed route that will not replay
+    is a correctness bug wherever it appears. A coverage gap does NOT: it is
+    "generate more openers" at stage 1 and "nothing to fix" at stage 2, so it
+    is reported back rather than charged, and each caller names its own field.
 
-    Returns the emitted result, or ``None`` when nothing committed. ``state``
-    is left clean either way, so the caller can fall through to its own search.
+    ``require_all_clear`` additionally demands that a candidate replay all the
+    way to an empty board before it is committed. Stage 2 needs it because
+    nothing else pins board identity: ``PcRoute`` carries no board key and
+    ``routes_for_observation`` matches on the queue alone, so a board that
+    merely shares an observation with the residue reaches a route built for a
+    different board -- and since committing validates only ``targets[0]``, it
+    would place a piece or two and then bail. Stage 1 must NOT use it: a setup
+    route is six of the opener's ten pieces and leaves a residue by design.
+
+    Returns ``(emitted, coverage_gap)``. ``emitted`` is the committed route's
+    first lock or ``None``; ``coverage_gap`` is True only when the library held
+    nothing at all for this observation. ``state`` is left clean either way, so
+    the caller can fall through to its own search.
     """
     candidates = library.routes_for_observation(_route_observation(board))
     # Drop the malformed ones. An unkeyed route is filed under
@@ -449,7 +473,26 @@ def _commit_library_route(
     # case the counter exists for, and it would be silent if the tally hung off
     # the lookup's outcome.
     state.funnel.route_miss_defective += len(candidates) - len(keyed)
-    for candidate in keyed:
+    # A library is validated at build time (route_exec.validate_routes raises
+    # unless every route empties its own start board), so a route that will not
+    # reach empty HERE is not a broken route -- it is the right route for a
+    # different board. That is neither a coverage gap nor a generator bug, so it
+    # is dropped silently rather than charged to a counter it would misname.
+    runnable = (
+        tuple(
+            candidate
+            for candidate in keyed
+            if route_reaches_empty(
+                board,
+                candidate,
+                allow_hold=config.allow_hold,
+                handling=config.handling,
+            )
+        )
+        if require_all_clear
+        else keyed
+    )
+    for candidate in runnable:
         # A candidate whose first target will not resolve was never really
         # committed, so it must not read as a mid-execution abandonment.
         # route_bail has to keep meaning "a live route was abandoned" for the
@@ -461,25 +504,24 @@ def _commit_library_route(
         emitted = _emit_route(board, state, config)
         if emitted is not None:
             state.funnel.route_commit += 1
-            return emitted
+            return emitted, False
         state.funnel.route_bail = bails
     # _emit_route has already dropped any candidate that failed to resolve, so
     # the state is clean. Which counter records the miss depends on why it
     # missed.
-    if keyed:
-        # A route was keyed to this board and would not replay on it.
+    if runnable:
+        # A route was keyed to this board, survived every filter, and still
+        # would not replay on it. Under require_all_clear this is unreachable
+        # -- reaching empty already resolved every target -- so in practice it
+        # reports stage 1 only.
         state.funnel.route_miss_unresolvable += 1
     elif not candidates:
-        # Nothing keyed to this observation at all: a coverage gap, charged to
-        # whichever stage asked.
-        setattr(
-            state.funnel,
-            coverage_gap_counter,
-            getattr(state.funnel, coverage_gap_counter) + 1,
-        )
-    # Otherwise every candidate was defective, already counted above; that is
-    # neither a coverage gap nor a replay failure and must not inflate either.
-    return None
+        # Nothing keyed to this observation at all: a coverage gap. The caller
+        # names the counter, because the two stages disagree about what it means.
+        return None, True
+    # Otherwise every candidate was defective or built for another board, both
+    # handled above; neither is a coverage gap and neither may inflate one.
+    return None, False
 
 
 def _rank_reentry(board, config: RecoveryConfig):
@@ -594,6 +636,9 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         state.route = None
         state.route_index = 0
         state.route_lock_count = None
+        # The residue is gone, so the next one may charge again. This also
+        # covers a stage-1 commit, which can only happen from right here.
+        state.completion_missed = False
     # Drain an in-flight commitment first: a committed route outranks every
     # search below it, which is the whole point of committing.
     if state.route is not None:
@@ -634,15 +679,16 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
     # Stage 1: at the empty board, prefer a pre-computed opener route over the
     # per-piece re-search below. Strictly opt-in: no library, no change.
     if at_empty and config.opener_route_library is not None:
-        emitted = _commit_library_route(
+        emitted, coverage_gap = _commit_library_route(
             board,
             state,
             config,
             config.opener_route_library,
-            coverage_gap_counter="route_miss_setup",
         )
         if emitted is not None:
             return emitted
+        if coverage_gap:
+            state.funnel.route_miss_setup += 1
         # Nothing committed; fall through to the existing search.
     # Stage 2: the setup route has run out (exhausting drops it, so state.route
     # is None again) and the board now carries its residue with bag 2 finally
@@ -657,15 +703,23 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         and config.completion_route_library is not None
         and _board_is_pc_able(board, config)
     ):
-        emitted = _commit_library_route(
+        emitted, coverage_gap = _commit_library_route(
             board,
             state,
             config,
             config.completion_route_library,
-            coverage_gap_counter="route_miss_completion",
+            require_all_clear=True,
         )
         if emitted is not None:
+            state.completion_missed = False
             return emitted
+        if coverage_gap and not state.completion_missed:
+            # Once per residue, not once per piece: nothing below clears the
+            # board or the commitment, so an unlatched charge would repeat
+            # every piece until the stack outgrew pc_trigger_height, and the
+            # count would measure the stack, not the opener.
+            state.funnel.route_miss_completion += 1
+            state.completion_missed = True
     if at_empty:
         choice = choose_rust_pc_lock(
             board,
@@ -691,7 +745,10 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             state.active = True
         return choice
 
-    # Phase A: continue an in-progress belief-guaranteed re-entry.
+    # Phase A: continue an in-progress belief-guaranteed re-entry. Note the
+    # stage-2 block above sits ahead of this and would preempt a lead already
+    # under way; unreachable in the opener scenario, where a completion route
+    # commits long before any re-entry screen has run.
     if state.lead:
         return _continue_lead(board, config, state)
 
