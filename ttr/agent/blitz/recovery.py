@@ -235,14 +235,23 @@ class PcFunnel:
     # PCO's genuine ~15% failure rate and is expected, while a stage-1 miss
     # should be near zero once every ordering is covered.
     route_miss_setup: int = 0
+    # Split out of route_miss_setup, which conflated two causes demanding
+    # opposite fixes. A setup miss is a coverage gap: the library holds no
+    # route keyed to this bag, so generate more. This is a correctness bug: a
+    # route WAS keyed to this bag and its first target would not resolve on the
+    # board it was keyed to, which points at the coordinate bridge or the hold
+    # discipline. Reading a low completion rate needs them apart.
+    route_miss_unresolvable: int = 0
     route_miss_completion: int = 0
-    # Distinct from route_miss_setup on purpose. A setup miss means the library
-    # was consulted and had nothing for this observation, which is expected. An
-    # unkeyed miss means the library returned candidates and every one was
-    # defective, which is never expected: it is a generation bug. Merged, a
-    # library that generated wrong would be indistinguishable from no library
-    # at all, and the failure would present as "the feature did nothing".
-    route_miss_unkeyed: int = 0
+    # Neither a coverage gap nor a replay failure: the library handed back a
+    # malformed route -- no start_observation (filed under _unkeyed, and so
+    # returned for EVERY lookup) or no targets. Counted per defective route
+    # rather than per lookup, because generation bugs are per-route: one
+    # sharing a lookup with a usable route must still be visible. Never merged
+    # into route_miss_setup -- a setup miss is expected, this never is, and
+    # merged, a library that generated wrong would be indistinguishable from no
+    # library at all.
+    route_miss_defective: int = 0
 
     def items(self) -> tuple[tuple[str, int], ...]:
         # Declaration order keeps the funnel readable in logs (gate -> solve).
@@ -543,22 +552,28 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         candidates = config.opener_route_library.routes_for_observation(
             _route_observation(board)
         )
-        # An unkeyed route is filed under PcTransitionLibrary._unkeyed and
-        # returned for EVERY lookup, so committing one would run a route
-        # against bags it was never built for. A generated opener carrying no
-        # start_observation is a generator bug, not a wildcard.
+        # Drop the malformed ones. An unkeyed route is filed under
+        # PcTransitionLibrary._unkeyed and returned for EVERY lookup, so
+        # committing one would run a route against bags it was never built for;
+        # a generated opener carrying no start_observation is a generator bug,
+        # not a wildcard. A route with no targets is the same class of defect.
         keyed = tuple(
             candidate
             for candidate in candidates
             if candidate.targets and candidate.start_observation is not None
         )
+        # Counted per route and independently of what the lookup goes on to do:
+        # a defective route that shares a lookup with a usable one is exactly
+        # the case the counter exists for, and it would be silent if the tally
+        # hung off the lookup's outcome.
+        state.funnel.route_miss_defective += len(candidates) - len(keyed)
         for candidate in keyed:
             # A candidate whose first target will not resolve was never really
             # committed, so it must not read as a mid-execution abandonment.
             # route_bail has to keep meaning "a live route was abandoned" for
             # the funnel to separate that from a commit-time rejection, so the
-            # bail _emit_route charges here is restored and the single
-            # route_miss_setup below stands for the whole rejected lookup.
+            # bail _emit_route charges here is restored, and the single
+            # route_miss_unresolvable below stands for the rejected lookup.
             bails = state.funnel.route_bail
             _commit_route(state, candidate)
             emitted = _emit_route(board, state, config)
@@ -568,13 +583,16 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             state.funnel.route_bail = bails
         # _emit_route has already dropped any candidate that failed to resolve,
         # so the state is clean; fall through to the existing search. Which
-        # counter records that depends on why: an empty or exhausted lookup is
-        # an expected setup miss, whereas a lookup answered only by defective
-        # routes -- unkeyed, or with no targets -- means the library is broken.
-        if keyed or not candidates:
+        # counter records the miss depends on why it missed.
+        if keyed:
+            # A route was keyed to this bag and would not replay on it.
+            state.funnel.route_miss_unresolvable += 1
+        elif not candidates:
+            # Nothing keyed to this observation at all: a coverage gap.
             state.funnel.route_miss_setup += 1
-        else:
-            state.funnel.route_miss_unkeyed += 1
+        # Otherwise every candidate was defective, already counted above; that
+        # is neither a coverage gap nor a replay failure and must not inflate
+        # either bucket.
     if at_empty:
         choice = choose_rust_pc_lock(
             board,

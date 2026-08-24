@@ -569,10 +569,10 @@ class OpenerRouteWiringTest(unittest.TestCase):
         with_broken.choose(board, score_state=None)
         without_library.choose(board, score_state=None)
 
-        self.assertEqual(with_broken.pc_funnel.route_miss_unkeyed, 1)
+        self.assertEqual(with_broken.pc_funnel.route_miss_defective, 1)
         self.assertEqual(with_broken.pc_funnel.route_commit, 0)
         # Disabled is not broken, and must not look broken.
-        self.assertEqual(without_library.pc_funnel.route_miss_unkeyed, 0)
+        self.assertEqual(without_library.pc_funnel.route_miss_defective, 0)
         self.assertEqual(without_library.pc_funnel.route_miss_setup, 0)
         self.assertNotEqual(
             with_broken.pc_funnel.items(),
@@ -597,14 +597,110 @@ class OpenerRouteWiringTest(unittest.TestCase):
 
         policy.choose(board, score_state=None)
 
-        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 1)
         self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 0)
         self.assertEqual(policy.pc_funnel.route_commit, 0)
 
-    def test_a_rejected_candidate_is_a_setup_miss_not_a_bail(self) -> None:
-        # route_bail must mean "a live route was abandoned mid-execution". A
-        # candidate whose first target will not resolve was never committed, so
-        # charging it a bail would make the Task 9 measurement unreadable.
+    def test_a_defective_route_is_counted_even_when_a_usable_one_commits(
+        self,
+    ) -> None:
+        # The realistic failure shape: generation bugs are per-route, not
+        # per-library, so a defective route usually shares its lookup with
+        # usable ones. Hanging the tally off the lookup's outcome would make
+        # exactly that case silent -- the commit succeeds and the defect is
+        # never reported.
+        board = _osilz_board()
+        good = _two_step_route(board, name="good")
+        unkeyed = PcRoute(
+            name="unkeyed",
+            targets=good.targets,
+            start_observation=None,
+        )
+        library = PcTransitionLibrary((good, unkeyed))
+        self.assertEqual(
+            len(library.routes_for_observation(_route_observation(board))), 2
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=library)
+        )
+
+        decision = policy.choose(board, score_state=None)
+
+        self.assertEqual(decision.source, "pc-route")
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+        # The commit succeeded and the defect is still on the record.
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 0)
+
+    def test_a_shared_lookup_reports_both_causes_separately(self) -> None:
+        # One defective route and one keyed route that will not replay: two
+        # different bugs in the same lookup, and both must be legible.
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        dead = PcRoute(
+            name="dead",
+            targets=(
+                PcTarget(
+                    piece=lock.piece,
+                    rot=lock.final_rot,
+                    row=0,
+                    col=lock.final_col,
+                    cleared=0,
+                    used_hold=lock.used_hold,
+                ),
+            ),
+            start_observation=_route_observation(board),
+        )
+        unkeyed = PcRoute(
+            name="unkeyed",
+            targets=_two_step_route(board).targets,
+            start_observation=None,
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((dead, unkeyed)))
+        )
+
+        decision = policy.choose(board, score_state=None)
+
+        self.assertTrue(decision is None or decision.source != "pc-route")
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_bail, 0)
+
+    def test_every_defective_route_in_a_lookup_is_counted(self) -> None:
+        # Per route, not per lookup.
+        board = _osilz_board()
+        targets = _two_step_route(board).targets
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary(
+                    (
+                        PcRoute(name="u1", targets=targets, start_observation=None),
+                        PcRoute(name="u2", targets=targets, start_observation=None),
+                        PcRoute(
+                            name="empty",
+                            targets=(),
+                            start_observation=_route_observation(board),
+                        ),
+                    )
+                )
+            )
+        )
+
+        policy.choose(board, score_state=None)
+
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 3)
+        self.assertEqual(policy.pc_funnel.route_commit, 0)
+
+    def test_a_rejected_candidate_is_unresolvable_not_a_bail(self) -> None:
+        # Two distinctions in one place. route_bail must mean "a live route was
+        # abandoned mid-execution", and a candidate whose first target will not
+        # resolve was never committed. Nor is it a coverage gap: the library DID
+        # hold a route for this bag, and it would not replay on the board it was
+        # keyed to. That is a correctness bug and gets its own counter.
         board = _osilz_board()
         lock = cached_legal_locks(board)[0]
         dead = PcRoute(
@@ -629,8 +725,10 @@ class OpenerRouteWiringTest(unittest.TestCase):
 
         self.assertTrue(decision is None or decision.source != "pc-route")
         self.assertEqual(policy.pc_funnel.route_bail, 0)
-        self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
-        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 1)
+        # Not a coverage gap and not a malformed route.
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 0)
         self.assertEqual(policy.pc_funnel.route_commit, 0)
         self.assertIsNone(policy._commitment_state.route)
 
@@ -660,9 +758,11 @@ class OpenerRouteWiringTest(unittest.TestCase):
         self.assertIsNone(policy._commitment_state.route)
         self.assertEqual(policy.pc_funnel.route_commit, 0)
         self.assertEqual(policy.pc_funnel.route_bail, 0)
-        # A library defect, not a lookup outcome: not a setup miss.
+        # A library defect is neither a coverage gap nor a replay failure, and
+        # must not inflate either bucket.
         self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
-        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 1)
 
     def test_no_matching_route_falls_through(self) -> None:
         board = _osilz_board()
@@ -690,9 +790,10 @@ class OpenerRouteWiringTest(unittest.TestCase):
         self.assertIsNone(policy._commitment_state.route)
         self.assertEqual(policy.pc_funnel.route_commit, 0)
         self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
-        # A key that simply does not match is an expected outcome, not a
-        # broken library.
-        self.assertEqual(policy.pc_funnel.route_miss_unkeyed, 0)
+        # A key that simply does not match is a coverage gap: an expected
+        # outcome, not a malformed route and not a route that failed to replay.
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 0)
 
     def test_the_all_clear_reset_runs_before_a_new_commitment(self) -> None:
         # Ordering guard. Committing ahead of the empty-board reset returns
