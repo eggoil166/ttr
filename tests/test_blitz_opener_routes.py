@@ -8,6 +8,11 @@ from ttr.agent.blitz.patterns import (
     pc_target_from_data,
     pc_target_to_data,
 )
+from ttr.agent.blitz.recovery import (
+    RecoveryConfig,
+    _CommitmentState,
+    _emit_route,
+)
 from ttr.agent.blitz.route_exec import (
     RouteValidationError,
     board_is_empty,
@@ -285,3 +290,64 @@ class RouteGateTest(unittest.TestCase):
         self.assertIsNotNone(replay_route(_clearable_board(), route))
         with self.assertRaises(RouteValidationError):
             validate_routes(lambda _route: _clearable_board(), (route,))
+
+
+class EmitRouteTest(unittest.TestCase):
+    def test_emits_targets_in_order_and_advances(self) -> None:
+        board = _osilz_board()
+        first = cached_legal_locks(board)[0]
+        second = cached_legal_locks(first.board)[0]
+        state = _CommitmentState()
+        state.route = PcRoute(
+            name="two-step",
+            targets=(target_from_lock(first), target_from_lock(second)),
+        )
+        config = RecoveryConfig()
+
+        emitted = _emit_route(board, state, config)
+        self.assertIsNotNone(emitted)
+        self.assertEqual(emitted.source, "pc-route")
+        self.assertEqual(state.route_index, 1)
+        self.assertEqual(emitted.lock.final_col, first.final_col)
+
+        emitted2 = _emit_route(first.board, state, config)
+        self.assertIsNotNone(emitted2)
+        self.assertEqual(state.route_index, 2)
+
+    def test_clears_route_when_exhausted(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        state = _CommitmentState()
+        state.route = PcRoute(name="one", targets=(target_from_lock(lock),))
+        config = RecoveryConfig()
+
+        self.assertIsNotNone(_emit_route(board, state, config))
+        self.assertIsNone(_emit_route(lock.board, state, config))
+        self.assertIsNone(state.route)
+        self.assertEqual(state.route_index, 0)
+
+    def test_abandons_route_when_target_unresolvable(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        state = _CommitmentState()
+        state.route = PcRoute(
+            name="dead",
+            targets=(PcTarget(piece=lock.piece, rot=lock.final_rot, row=0,
+                              col=lock.final_col, cleared=0,
+                              used_hold=lock.used_hold),),
+        )
+        config = RecoveryConfig()
+
+        self.assertIsNone(_emit_route(board, state, config))
+        self.assertIsNone(state.route)
+        self.assertEqual(state.funnel.route_bail, 1)
+
+
+class RouteCommitmentStateDefaultsTest(unittest.TestCase):
+    def test_route_is_opt_in(self) -> None:
+        state = _CommitmentState()
+        self.assertIsNone(state.route)
+        self.assertEqual(state.route_index, 0)
+        self.assertIsNone(_emit_route(_osilz_board(), state, RecoveryConfig()))
+        self.assertEqual(state.funnel.route_bail, 0)
+        self.assertEqual(state.funnel.route_pieces, 0)

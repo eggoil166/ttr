@@ -11,6 +11,8 @@ from .pc_solver import PerfectClearPlan
 from .value_eval import covered_cells
 from .value_policy import ValueConfig, choose_value_lock
 from .pc_feasibility import FeasibilityMode, pc_feasible, pc_funnel_levels
+from .patterns import PcRoute
+from .route_exec import resolve_target
 from .rust_core import (
     DEFAULT_RUST_PC_SIGNATURES,
     choose_rust_pc_bridge_lock,
@@ -221,6 +223,15 @@ class PcFunnel:
     lead_pieces: int = 0
     reentry_complete: int = 0
     reentry_bail: int = 0
+    route_commit: int = 0
+    route_pieces: int = 0
+    route_complete: int = 0
+    route_bail: int = 0
+    # Stage-1 and stage-2 misses are never summed: a stage-2 miss is the
+    # PCO's genuine ~15% failure rate and is expected, while a stage-1 miss
+    # should be near zero once every ordering is covered.
+    route_miss_setup: int = 0
+    route_miss_completion: int = 0
 
     def items(self) -> tuple[tuple[str, int], ...]:
         # Declaration order keeps the funnel readable in logs (gate -> solve).
@@ -240,6 +251,10 @@ class _CommitmentState:
     # True from re-entry commit/lead through the deterministic queue drain;
     # cleared only at board-empty (counts a completion) or on bail.
     reentry_in_progress: bool = False
+    # Opt-in committed-route drain; None means no route is committed and
+    # every existing code path behaves exactly as before.
+    route: PcRoute | None = None
+    route_index: int = 0
     funnel: PcFunnel = field(default_factory=PcFunnel)
 
 
@@ -290,6 +305,38 @@ def _emit_queued(board, state, config: RecoveryConfig):
         return None
     state.queued = state.queued[1:]
     return _PcHookResult(lock=lock, source="pc-reentry")
+
+
+def _emit_route(board, state, config: RecoveryConfig):
+    """Emit the next target of a committed route, or abandon the route.
+
+    Targets are resolved against the live board each piece: the route stores
+    landings, not input sequences, so nothing here can go stale. A target that
+    the board will not admit means the route is no longer executable, and the
+    commitment is dropped immediately rather than retried per piece.
+    """
+    route = state.route
+    if route is None:
+        return None
+    if state.route_index >= len(route.targets):
+        state.route = None
+        state.route_index = 0
+        return None
+    target = route.targets[state.route_index]
+    lock = resolve_target(
+        board,
+        target,
+        allow_hold=config.allow_hold,
+        handling=config.handling,
+    )
+    if lock is None:
+        state.route = None
+        state.route_index = 0
+        state.funnel.route_bail += 1
+        return None
+    state.route_index += 1
+    state.funnel.route_pieces += 1
+    return _PcHookResult(lock=lock, source="pc-route")
 
 
 def _rank_reentry(board, config: RecoveryConfig):
