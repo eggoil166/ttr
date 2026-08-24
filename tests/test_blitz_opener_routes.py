@@ -62,6 +62,47 @@ def _soft_drop_only_lock(board):
     return None
 
 
+# One garbage row missing exactly the four cells a flat I fills, so that a
+# single lock completes the row, clears it, and leaves nothing behind. The
+# positive half of the gate needs a board a short route genuinely empties;
+# without one, a gate hard-wired to reject everything would pass its tests.
+_CLEARABLE_ROWS = ("XXX....XXX",)
+
+
+def _clearable_board():
+    mask = sum(
+        1 << (row_index * 10 + col)
+        for row_index, row in enumerate(_CLEARABLE_ROWS)
+        for col, cell in enumerate(row)
+        if cell == "X"
+    )
+    current, hold, preview, bag_index = _parse_blitz_rust_boundary("I,-,OSILZ,1")
+    return _board_from_blitz_rust_boundary(
+        current, hold, preview, bag_index,
+        initial_mask=mask, mask_lines=len(_CLEARABLE_ROWS),
+    )
+
+
+def _clearing_lock(board):
+    """The lock that empties ``board``, chosen by ttr's own all-clear flag.
+
+    Selecting on ``lock_metadata[-1].all_clear`` rather than on
+    ``board_is_empty`` keeps the oracle independent of the function under test.
+    """
+    for lock in cached_legal_locks(board):
+        if lock.board.lock_metadata[-1].all_clear:
+            return lock
+    return None
+
+
+def _non_clearing_lock(board):
+    """A lock that resolves cleanly but leaves the board occupied."""
+    for lock in cached_legal_locks(board):
+        if not lock.board.lock_metadata[-1].all_clear:
+            return lock
+    return None
+
+
 class PcTargetHoldTest(unittest.TestCase):
     def test_round_trip_preserves_used_hold(self) -> None:
         target = PcTarget(piece="I", rot=1, row=38, col=0, cleared=0, used_hold=True)
@@ -207,3 +248,40 @@ class RouteGateTest(unittest.TestCase):
         route = PcRoute(name="one-piece", targets=(target_from_lock(lock),))
         with self.assertRaises(RouteValidationError):
             validate_routes(lambda _route: _osilz_board(), (route,))
+
+    def test_route_that_clears_passes_the_gate(self) -> None:
+        board = _clearable_board()
+        self.assertFalse(board_is_empty(board))
+        lock = _clearing_lock(board)
+        self.assertIsNotNone(lock)
+        route = PcRoute(name="one-piece-pc", targets=(target_from_lock(lock),))
+        self.assertTrue(route_reaches_empty(board, route))
+
+    def test_validate_routes_returns_a_clearing_route_unchanged(self) -> None:
+        board = _clearable_board()
+        route = PcRoute(
+            name="one-piece-pc", targets=(target_from_lock(_clearing_lock(board)),)
+        )
+        self.assertEqual(
+            validate_routes(lambda _route: _clearable_board(), (route,)), (route,)
+        )
+
+    def test_a_resolvable_route_that_leaves_residue_fails_the_gate(self) -> None:
+        # The discriminating negative: every target resolves, so the failure is
+        # pinned to emptiness rather than to a target that could not be found.
+        board = _clearable_board()
+        lock = _non_clearing_lock(board)
+        self.assertIsNotNone(lock)
+        route = PcRoute(name="leaves-residue", targets=(target_from_lock(lock),))
+        self.assertIsNotNone(replay_route(board, route))
+        self.assertFalse(route_reaches_empty(board, route))
+
+    def test_validate_routes_raises_even_when_every_target_resolves(self) -> None:
+        board = _clearable_board()
+        route = PcRoute(
+            name="leaves-residue",
+            targets=(target_from_lock(_non_clearing_lock(board)),),
+        )
+        self.assertIsNotNone(replay_route(_clearable_board(), route))
+        with self.assertRaises(RouteValidationError):
+            validate_routes(lambda _route: _clearable_board(), (route,))
