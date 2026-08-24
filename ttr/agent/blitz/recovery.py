@@ -261,6 +261,14 @@ class PcFunnel:
     #     residue anyway. A generator that emitted a bad route reads the same,
     #     and the two are told apart by whether stage 1 also reported clean.
     #
+    # NOT latched, unlike route_miss_completion, and so NOT a population. The
+    # stage-2 lookup re-fires every piece while the board stays PC-able -- by
+    # design, since a later piece may match a completion this one does not --
+    # so one mis-keyed residue is recharged at every lookup it survives. The
+    # magnitude therefore measures how long a mis-keyed residue lasted, not
+    # how many residues were mis-keyed. That is fine for a health signal and
+    # wrong for a rate: read it yes/no, and never divide by it.
+    #
     # Charging both to one counter costs a line of interpretation. Charging
     # the stage-2 case to nothing -- the shape this had briefly -- cost stage 2
     # its only executability signal: a systematically wrong residue would show
@@ -500,8 +508,12 @@ def _commit_library_route(
     # than a broken one. It is not a coverage gap either way, and it is charged
     # to route_miss_unresolvable below -- see that field for why both readings
     # share one counter.
+    # Lazy on purpose: replaying a route to empty is not free, and the loop
+    # below stops at the first candidate that commits. Safe to leave as a
+    # one-shot generator only because nothing downstream re-iterates it --
+    # the tail branch tests `keyed`, not this.
     runnable = (
-        tuple(
+        (
             candidate
             for candidate in keyed
             if route_reaches_empty(
