@@ -1309,3 +1309,166 @@ class CompletionHandoffTest(unittest.TestCase):
         self.assertIs(state.route, route)
         self.assertEqual(state.funnel.route_commit, 1)
         self.assertEqual(state.funnel.route_bail, 0)
+
+
+from build_opener_routes import BAG, added_cells, build_setup_route
+from ttr.agent.blitz.patterns import (
+    MIRRORED_PCO_HOLD_I,
+    STANDARD_PCO_HOLD_I,
+    board_matches_pattern,
+)
+from ttr.board import BOARD_COLS, BOARD_ROWS, Board
+
+# I first so it goes straight to hold; the remaining six are then placed in
+# queue order, because holding again would swap the I back out. Not every such
+# order realises the pattern -- see the miss test below -- so this one is a
+# measured value, not an obvious one.
+_PCO_BAG_ORDER = "ISTZLOJ"
+_MIRRORED_BAG_ORDER = "IZTSJOL"
+
+# A two-piece pattern whose second landing is reachable only by tucking: the S
+# leaves (39, 3) open beneath its own (38, 3), and an I dropped over columns
+# 3-6 stops on top of that overhang. The bag order withholds the I until the S
+# is down, so the generator cannot dodge the tuck by stacking bottom-up.
+_TUCK_PATTERN = {
+    "S": frozenset(((38, 2), (38, 3), (39, 1), (39, 2))),
+    "I": frozenset(((39, 3), (39, 4), (39, 5), (39, 6))),
+}
+_TUCK_BAG_ORDER = "SJILOTZ"
+
+
+def _pco_board(bag_order: str) -> Board:
+    """The board ``build_setup_route`` builds for ``bag_order``."""
+    return Board(list(bag_order) + list(BAG))
+
+
+def _occupied_cells(board: Board) -> frozenset[tuple[int, int]]:
+    return frozenset(
+        (row, col)
+        for row in range(BOARD_ROWS)
+        for col in range(BOARD_COLS)
+        if board.grid[row][col]
+    )
+
+
+class AddedCellsTest(unittest.TestCase):
+    def test_added_cells_reports_exactly_the_new_cells(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        cells = added_cells(board.grid, lock.new_grid)
+        self.assertEqual(len(cells), 4)
+        # The board starts empty, so the four new cells are the only occupied
+        # ones: this pins *which* cells, not merely how many.
+        self.assertEqual(cells, _occupied_cells(lock.board))
+
+    def test_added_cells_ignores_cells_that_were_already_filled(self) -> None:
+        board = _osilz_board()
+        first = cached_legal_locks(board)[0]
+        second = cached_legal_locks(first.board)[0]
+        cells = added_cells(first.board.grid, second.new_grid)
+        self.assertEqual(len(cells), 4)
+        self.assertFalse(any(first.board.grid[row][col] for row, col in cells))
+
+
+class SetupRouteTest(unittest.TestCase):
+    def test_known_pco_order_builds_a_six_target_route(self) -> None:
+        route = build_setup_route(_PCO_BAG_ORDER)
+        self.assertIsNotNone(route)
+        self.assertEqual(len(route.targets), 6)
+        self.assertNotIn("I", {target.piece for target in route.targets})
+        self.assertEqual(
+            {target.piece for target in route.targets},
+            set(STANDARD_PCO_HOLD_I),
+        )
+
+    def test_no_setup_target_clears_a_line(self) -> None:
+        # The pattern fills six of row 39's ten cells, so a stage-1 target that
+        # claims a clear could never resolve on the real board.
+        route = build_setup_route(_PCO_BAG_ORDER)
+        self.assertEqual([target.cleared for target in route.targets], [0] * 6)
+
+    def test_route_fills_exactly_the_pattern_cells(self) -> None:
+        # Replayed through the same resolver the runtime uses, so this checks
+        # the targets themselves rather than re-reading the pattern by piece.
+        route = build_setup_route(_PCO_BAG_ORDER)
+        expected = frozenset().union(*STANDARD_PCO_HOLD_I.values())
+        self.assertEqual(len(expected), 24)
+
+        final = replay_route(_pco_board(_PCO_BAG_ORDER), route)
+
+        self.assertIsNotNone(final)
+        self.assertEqual(_occupied_cells(final), expected)
+        # Cell coverage alone would accept the right cells filled by the wrong
+        # pieces; this pins the letter in every cell.
+        self.assertTrue(board_matches_pattern(final, STANDARD_PCO_HOLD_I))
+
+    def test_the_omitted_piece_ends_up_in_hold(self) -> None:
+        route = build_setup_route(_PCO_BAG_ORDER)
+        final = replay_route(_pco_board(_PCO_BAG_ORDER), route)
+        self.assertEqual(final.hold, "I")
+
+    def test_the_route_is_keyed_by_the_board_it_was_built_for(self) -> None:
+        # An unkeyed route is filed under PcTransitionLibrary._unkeyed and then
+        # returned for *every* lookup, so it would be committed against bags it
+        # was never built for.
+        route = build_setup_route(_PCO_BAG_ORDER)
+        self.assertIsNotNone(route.start_observation)
+        self.assertEqual(
+            route.start_observation,
+            _route_observation(_pco_board(_PCO_BAG_ORDER)),
+        )
+        library = PcTransitionLibrary((route,))
+        self.assertIn(route, library.routes_for_board(_pco_board(_PCO_BAG_ORDER)))
+        self.assertNotIn(route, library.routes_for_board(_osilz_board()))
+
+    def test_the_pattern_is_a_parameter_not_a_constant(self) -> None:
+        route = build_setup_route(_MIRRORED_BAG_ORDER, pattern=MIRRORED_PCO_HOLD_I)
+        self.assertIsNotNone(route)
+        final = replay_route(_pco_board(_MIRRORED_BAG_ORDER), route)
+        self.assertIsNotNone(final)
+        self.assertTrue(board_matches_pattern(final, MIRRORED_PCO_HOLD_I))
+        self.assertEqual(
+            _occupied_cells(final),
+            frozenset().union(*MIRRORED_PCO_HOLD_I.values()),
+        )
+        # The mirrored stack is the standard one reflected, so the standard
+        # ordering cannot build it.
+        self.assertIsNone(build_setup_route(_PCO_BAG_ORDER, pattern=MIRRORED_PCO_HOLD_I))
+
+    def test_a_landing_reachable_only_by_tucking_is_still_found(self) -> None:
+        # patterns._target_locks -- the resolver this route is replayed through
+        # at runtime -- enumerates soft drops, so the generator must search the
+        # same universe or it silently misses routes the runtime could execute.
+        route = build_setup_route(_TUCK_BAG_ORDER, pattern=_TUCK_PATTERN)
+
+        self.assertIsNotNone(route)
+        self.assertEqual([target.piece for target in route.targets], ["S", "I"])
+
+        start = _pco_board(_TUCK_BAG_ORDER)
+        after_s = resolve_target(start, route.targets[0])
+        self.assertIsNotNone(after_s)
+        hard_drop_only = {
+            (lock.piece, lock.final_rot, lock.final_row, lock.final_col)
+            for lock in cached_legal_locks(after_s.board, include_soft_drop=False)
+        }
+        tuck = route.targets[1]
+        self.assertNotIn((tuck.piece, tuck.rot, tuck.row, tuck.col), hard_drop_only)
+
+        final = replay_route(start, route)
+        self.assertIsNotNone(final)
+        self.assertEqual(
+            _occupied_cells(final),
+            frozenset().union(*_TUCK_PATTERN.values()),
+        )
+
+    def test_returns_none_when_the_pattern_is_unreachable(self) -> None:
+        # A bag that cannot be a bag: duplicate pieces, no valid assignment.
+        self.assertIsNone(build_setup_route("IIIIIII"))
+
+    def test_returns_none_for_a_real_bag_the_stack_order_rejects(self) -> None:
+        # A genuine permutation, not a degenerate one. With the I held on the
+        # first piece the rest are placed in queue order, so the S and then the
+        # Z go down before the T. The Z roofs column 0 at (36, 0) and column 1
+        # at (37, 1), sealing the pocket the T needs -- (37, 0), (38, 0),
+        # (39, 0), (38, 1) -- and no soft drop reaches into it.
+        self.assertIsNone(build_setup_route("ISZLOTJ"))
