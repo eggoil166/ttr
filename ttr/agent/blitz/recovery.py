@@ -533,19 +533,38 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
     # Stage 1: at the empty board, prefer a pre-computed opener route over the
     # per-piece re-search below. Strictly opt-in: no library, no change.
     if at_empty and config.opener_route_library is not None:
-        for candidate in config.opener_route_library.routes_for_observation(
+        candidates = config.opener_route_library.routes_for_observation(
             _route_observation(board)
-        ):
-            if not candidate.targets:
-                continue
+        )
+        # An unkeyed route is filed under PcTransitionLibrary._unkeyed and
+        # returned for EVERY lookup, so committing one would run a route
+        # against bags it was never built for. A generated opener carrying no
+        # start_observation is a generator bug, not a wildcard.
+        keyed = tuple(
+            candidate
+            for candidate in candidates
+            if candidate.targets and candidate.start_observation is not None
+        )
+        for candidate in keyed:
+            # A candidate whose first target will not resolve was never really
+            # committed, so it must not read as a mid-execution abandonment.
+            # route_bail has to keep meaning "a live route was abandoned" for
+            # the funnel to separate that from a commit-time rejection, so the
+            # bail _emit_route charges here is restored and the single
+            # route_miss_setup below stands for the whole rejected lookup.
+            bails = state.funnel.route_bail
             _commit_route(state, candidate)
             emitted = _emit_route(board, state, config)
             if emitted is not None:
                 state.funnel.route_commit += 1
                 return emitted
+            state.funnel.route_bail = bails
         # _emit_route has already dropped any candidate that failed to resolve,
-        # so the state is clean; fall through to the existing search.
-        state.funnel.route_miss_setup += 1
+        # so the state is clean; fall through to the existing search. A lookup
+        # answered only by defective routes -- unkeyed, or with no targets --
+        # is a library defect rather than a lookup outcome, and is not a miss.
+        if keyed or not candidates:
+            state.funnel.route_miss_setup += 1
     if at_empty:
         choice = choose_rust_pc_lock(
             board,

@@ -444,7 +444,9 @@ class RouteAllClearResetTest(unittest.TestCase):
 
         # A fresh board is empty: the all-clear branch must drop the commitment
         # so a route that perfect-cleared early cannot drain onto a new board.
-        _default_pc_hook(board, RecoveryConfig(), state)
+        # The budget is minimised because these assertions are budget-
+        # independent: the reset runs before any solve is reached.
+        _default_pc_hook(board, _cheap_pc(), state)
 
         self.assertIsNone(state.route)
         self.assertEqual(state.route_index, 0)
@@ -543,6 +545,67 @@ class OpenerRouteWiringTest(unittest.TestCase):
         # One commitment covered both pieces: no re-commit, no bail.
         self.assertEqual(policy.pc_funnel.route_commit, 1)
         self.assertEqual(policy.pc_funnel.route_bail, 0)
+
+    def test_a_rejected_candidate_is_a_setup_miss_not_a_bail(self) -> None:
+        # route_bail must mean "a live route was abandoned mid-execution". A
+        # candidate whose first target will not resolve was never committed, so
+        # charging it a bail would make the Task 9 measurement unreadable.
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        dead = PcRoute(
+            name="dead",
+            targets=(
+                PcTarget(
+                    piece=lock.piece,
+                    rot=lock.final_rot,
+                    row=0,
+                    col=lock.final_col,
+                    cleared=0,
+                    used_hold=lock.used_hold,
+                ),
+            ),
+            start_observation=_route_observation(board),
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((dead,)))
+        )
+
+        decision = policy.choose(board, score_state=None)
+
+        self.assertTrue(decision is None or decision.source != "pc-route")
+        self.assertEqual(policy.pc_funnel.route_bail, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
+        self.assertEqual(policy.pc_funnel.route_commit, 0)
+        self.assertIsNone(policy._commitment_state.route)
+
+    def test_unkeyed_route_is_not_committed(self) -> None:
+        # PcTransitionLibrary files a start_observation=None route under
+        # _unkeyed and hands it back for every lookup, so without this skip one
+        # unkeyed route would be committed against bags it was never built for.
+        board = _osilz_board()
+        unkeyed = PcRoute(
+            name="unkeyed",
+            targets=_two_step_route(board).targets,
+            start_observation=None,
+        )
+        self.assertEqual(
+            PcTransitionLibrary((unkeyed,)).routes_for_observation(
+                _route_observation(board)
+            ),
+            (unkeyed,),
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((unkeyed,)))
+        )
+
+        decision = policy.choose(board, score_state=None)
+
+        self.assertTrue(decision is None or decision.source != "pc-route")
+        self.assertIsNone(policy._commitment_state.route)
+        self.assertEqual(policy.pc_funnel.route_commit, 0)
+        self.assertEqual(policy.pc_funnel.route_bail, 0)
+        # A library defect, not a lookup outcome: not a setup miss.
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
 
     def test_no_matching_route_falls_through(self) -> None:
         board = _osilz_board()
