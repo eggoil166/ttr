@@ -11,6 +11,7 @@ from ttr.agent.blitz.patterns import (
 from ttr.agent.blitz.recovery import (
     RecoveryConfig,
     _CommitmentState,
+    _default_pc_hook,
     _emit_route,
 )
 from ttr.agent.blitz.route_exec import (
@@ -308,11 +309,14 @@ class EmitRouteTest(unittest.TestCase):
         self.assertIsNotNone(emitted)
         self.assertEqual(emitted.source, "pc-route")
         self.assertEqual(state.route_index, 1)
-        self.assertEqual(emitted.lock.final_col, first.final_col)
+        self.assertEqual(emitted.lock.final_state, first.final_state)
 
         emitted2 = _emit_route(first.board, state, config)
         self.assertIsNotNone(emitted2)
+        self.assertEqual(emitted2.lock.final_state, second.final_state)
         self.assertEqual(state.route_index, 2)
+        self.assertEqual(state.funnel.route_pieces, 2)
+        self.assertEqual(state.funnel.route_bail, 0)
 
     def test_clears_route_when_exhausted(self) -> None:
         board = _osilz_board()
@@ -325,6 +329,9 @@ class EmitRouteTest(unittest.TestCase):
         self.assertIsNone(_emit_route(lock.board, state, config))
         self.assertIsNone(state.route)
         self.assertEqual(state.route_index, 0)
+        # Exhaustion is a completion, not a bail: the two must stay distinct.
+        self.assertEqual(state.funnel.route_bail, 0)
+        self.assertEqual(state.funnel.route_pieces, 1)
 
     def test_abandons_route_when_target_unresolvable(self) -> None:
         board = _osilz_board()
@@ -351,3 +358,89 @@ class RouteCommitmentStateDefaultsTest(unittest.TestCase):
         self.assertIsNone(_emit_route(_osilz_board(), state, RecoveryConfig()))
         self.assertEqual(state.funnel.route_bail, 0)
         self.assertEqual(state.funnel.route_pieces, 0)
+
+
+class RouteBoardCrossCheckTest(unittest.TestCase):
+    """The index advances at emit; a discarded decision must not go unnoticed."""
+
+    def test_bails_when_the_board_did_not_advance(self) -> None:
+        # Both targets place the SAME piece on the SAME board, so an un-advanced
+        # board still resolves target 1. Without the lock-count cross-check this
+        # emits an off-route placement rather than bailing: a piece-type
+        # mismatch, which usually turns a discarded decision into a harmless
+        # bail, does not save us here.
+        board = _osilz_board()
+        locks = cached_legal_locks(board)
+        first = locks[0]
+        alternative = next(
+            lock
+            for lock in locks
+            if lock.piece == first.piece
+            and lock.used_hold == first.used_hold
+            and lock.final_state != first.final_state
+        )
+        self.assertIsNotNone(resolve_target(board, target_from_lock(alternative)))
+        state = _CommitmentState()
+        state.route = PcRoute(
+            name="same-piece",
+            targets=(target_from_lock(first), target_from_lock(alternative)),
+        )
+        config = RecoveryConfig()
+
+        emitted = _emit_route(board, state, config)
+        self.assertIsNotNone(emitted)
+        self.assertEqual(emitted.lock.final_state, first.final_state)
+        self.assertEqual(state.route_lock_count, len(first.board.lock_history))
+
+        # The caller discarded the decision, so the board never advanced.
+        self.assertIsNone(_emit_route(board, state, config))
+        self.assertIsNone(state.route)
+        self.assertEqual(state.route_index, 0)
+        self.assertIsNone(state.route_lock_count)
+        self.assertEqual(state.funnel.route_bail, 1)
+        self.assertEqual(state.funnel.route_pieces, 1)
+
+    def test_bails_on_a_sequential_route_when_the_board_did_not_advance(self) -> None:
+        board = _osilz_board()
+        first = cached_legal_locks(board)[0]
+        second = cached_legal_locks(first.board)[0]
+        state = _CommitmentState()
+        state.route = PcRoute(
+            name="two-step",
+            targets=(target_from_lock(first), target_from_lock(second)),
+        )
+        config = RecoveryConfig()
+
+        self.assertIsNotNone(_emit_route(board, state, config))
+        self.assertIsNone(_emit_route(board, state, config))
+        self.assertIsNone(state.route)
+        self.assertEqual(state.funnel.route_bail, 1)
+
+    def test_no_expectation_before_the_first_emit(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        state = _CommitmentState()
+        state.route = PcRoute(name="one", targets=(target_from_lock(lock),))
+        self.assertIsNone(state.route_lock_count)
+        self.assertIsNotNone(_emit_route(board, state, RecoveryConfig()))
+
+
+class RouteAllClearResetTest(unittest.TestCase):
+    def test_all_clear_clears_the_route_commitment(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        state = _CommitmentState()
+        state.route = PcRoute(
+            name="stale",
+            targets=(target_from_lock(lock), target_from_lock(lock)),
+        )
+        state.route_index = 1
+        state.route_lock_count = 99
+
+        # A fresh board is empty: the all-clear branch must drop the commitment
+        # so a route that perfect-cleared early cannot drain onto a new board.
+        _default_pc_hook(board, RecoveryConfig(), state)
+
+        self.assertIsNone(state.route)
+        self.assertEqual(state.route_index, 0)
+        self.assertIsNone(state.route_lock_count)

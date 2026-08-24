@@ -255,6 +255,10 @@ class _CommitmentState:
     # every existing code path behaves exactly as before.
     route: PcRoute | None = None
     route_index: int = 0
+    # len(board.lock_history) the next call is expected to see. The index
+    # advances at emit, but a caller may discard the decision, so the board
+    # is cross-checked rather than trusted. None = nothing emitted yet.
+    route_lock_count: int | None = None
     funnel: PcFunnel = field(default_factory=PcFunnel)
 
 
@@ -311,16 +315,30 @@ def _emit_route(board, state, config: RecoveryConfig):
     """Emit the next target of a committed route, or abandon the route.
 
     Targets are resolved against the live board each piece: the route stores
-    landings, not input sequences, so nothing here can go stale. A target that
-    the board will not admit means the route is no longer executable, and the
-    commitment is dropped immediately rather than retried per piece.
+    landings, not input sequences, so a *target* cannot go stale the way an
+    input sequence does. The *index* can: it advances at emit, and a caller is
+    free to discard the decision, which would leave the next call resolving
+    ``targets[i + 1]`` against a board that still owes ``targets[i]``. The
+    expected lock count is therefore recorded alongside the index and checked
+    on the way back in, so a discarded decision is detected outright instead of
+    being caught only when the next target happens to name an unavailable
+    piece. A target the board will not admit -- like a board that did not
+    advance -- means the route is no longer executable, and the commitment is
+    dropped immediately rather than retried per piece.
     """
     route = state.route
     if route is None:
         return None
+    if (
+        state.route_lock_count is not None
+        and len(board.lock_history) != state.route_lock_count
+    ):
+        # The previous emission was never applied (or the board was rebuilt):
+        # every remaining index is misaligned, so bail instead of drifting.
+        _drop_route(state, bail=True)
+        return None
     if state.route_index >= len(route.targets):
-        state.route = None
-        state.route_index = 0
+        _drop_route(state)
         return None
     target = route.targets[state.route_index]
     lock = resolve_target(
@@ -330,13 +348,21 @@ def _emit_route(board, state, config: RecoveryConfig):
         handling=config.handling,
     )
     if lock is None:
-        state.route = None
-        state.route_index = 0
-        state.funnel.route_bail += 1
+        _drop_route(state, bail=True)
         return None
     state.route_index += 1
+    state.route_lock_count = len(lock.board.lock_history)
     state.funnel.route_pieces += 1
     return _PcHookResult(lock=lock, source="pc-route")
+
+
+def _drop_route(state, *, bail: bool = False) -> None:
+    """Clear the route commitment. Exhaustion is not a bail and is not counted."""
+    state.route = None
+    state.route_index = 0
+    state.route_lock_count = None
+    if bail:
+        state.funnel.route_bail += 1
 
 
 def _rank_reentry(board, config: RecoveryConfig):
@@ -444,6 +470,11 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         state.lead = False
         state.lead_count = 0
         state.reentry_in_progress = False
+        # A route that reaches empty early (an unplanned PC mid-route) must
+        # not keep draining its remaining targets onto a fresh board.
+        state.route = None
+        state.route_index = 0
+        state.route_lock_count = None
     if state.queued:
         emitted = _emit_queued(board, state, config)
         if emitted is not None:
