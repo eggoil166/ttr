@@ -107,6 +107,12 @@ class RecoveryConfig:
     # A library here replaces the opener's per-piece belief re-search with
     # deterministic execution of a pre-computed, replay-validated route.
     opener_route_library: "PcTransitionLibrary | None" = None
+    # Stage-2 completion routes, looked up once bag 2 is visible. The opener is
+    # ten pieces but only seven are visible at the empty board, so the tail is
+    # a separate library keyed to the setup's residue rather than to bag 1.
+    # None = disabled, independently of opener_route_library: either stage can
+    # run alone, and with both None nothing here changes.
+    completion_route_library: "PcTransitionLibrary | None" = None
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -242,6 +248,9 @@ class PcFunnel:
     # board it was keyed to, which points at the coordinate bridge or the hold
     # discipline. Reading a low completion rate needs them apart.
     route_miss_unresolvable: int = 0
+    # Stage-2 coverage gap: the completion library holds no route for the bag-2
+    # ordering that turned up. This is the PCO's genuine ~15% failure rate and
+    # is EXPECTED; a nonzero count here is not a bug report.
     route_miss_completion: int = 0
     # Neither a coverage gap nor a replay failure: the library handed back a
     # malformed route -- no start_observation (filed under _unkeyed) or no
@@ -635,6 +644,28 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         if emitted is not None:
             return emitted
         # Nothing committed; fall through to the existing search.
+    # Stage 2: the setup route has run out (exhausting drops it, so state.route
+    # is None again) and the board now carries its residue with bag 2 finally
+    # visible. Where that boundary falls is the setup route's own length and
+    # nothing else -- the hold-I PCO places six here and a variant that does
+    # not hold its I places seven, so a lock index would be wrong for one of
+    # them. _board_is_pc_able keeps the lookup at the residue: without it this
+    # would re-key the library on every piece for the rest of the game.
+    if (
+        not at_empty
+        and state.route is None
+        and config.completion_route_library is not None
+        and _board_is_pc_able(board, config)
+    ):
+        emitted = _commit_library_route(
+            board,
+            state,
+            config,
+            config.completion_route_library,
+            coverage_gap_counter="route_miss_completion",
+        )
+        if emitted is not None:
+            return emitted
     if at_empty:
         choice = choose_rust_pc_lock(
             board,

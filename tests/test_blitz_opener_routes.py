@@ -15,6 +15,8 @@ from ttr.agent.blitz.recovery import (
     RecoveryConfig,
     RecoveryPolicy,
     _CommitmentState,
+    _board_is_pc_able,
+    _commit_library_route,
     _commit_route,
     _default_pc_hook,
     _emit_route,
@@ -834,3 +836,330 @@ class OpenerRouteWiringTest(unittest.TestCase):
         _default_pc_hook(_osilz_board(), _cheap_pc(), state)
 
         self.assertEqual(state.funnel.route_complete, 0)
+
+
+def _pc_able_lock(board, config: RecoveryConfig):
+    """First lock whose resulting board still passes the stage-2 pre-filter.
+
+    A T dropped nub-down leaves covered cells and ``_board_is_pc_able`` rejects
+    those, so a two-stage fixture cannot just take ``cached_legal_locks(...)[0]``
+    for stage 1 and assume the residue it leaves is still a PC-able one.
+    """
+    for lock in cached_legal_locks(board):
+        if _board_is_pc_able(lock.board, config):
+            return lock
+    raise AssertionError("no follow-up board survives the PC-able pre-filter")
+
+
+def _staged_routes(board, config: RecoveryConfig, *, stage_one_locks: int = 1):
+    """Build a stage-1 route of ``stage_one_locks`` locks, plus its completion.
+
+    Returns ``(stage_one, stage_two, residue)``. The stage boundary is the
+    length of the stage-1 route and nothing else: the hold-I PCO places six in
+    stage 1 while a variant that does not hold its I places seven, so the
+    fixture is parameterised exactly the way the code has to read it.
+    """
+    targets = []
+    simulated = board
+    for _ in range(stage_one_locks):
+        lock = _pc_able_lock(simulated, config)
+        targets.append(target_from_lock(lock))
+        simulated = lock.board
+    stage_one = PcRoute(
+        name="stage1",
+        targets=tuple(targets),
+        start_observation=_route_observation(board),
+    )
+    stage_two = PcRoute(
+        name="stage2",
+        targets=(target_from_lock(cached_legal_locks(simulated)[0]),),
+        start_observation=_route_observation(simulated),
+    )
+    return stage_one, stage_two, simulated
+
+
+def _unresolvable_route(board, name: str = "dead") -> PcRoute:
+    """A route keyed to ``board`` whose first target cannot land on it.
+
+    The target floats five rows above where the piece actually comes to rest,
+    which no legal lock realises, so the route is keyed but unreplayable -- the
+    correctness bug ``route_miss_unresolvable`` exists to name.
+    """
+    lock = cached_legal_locks(board)[0]
+    return PcRoute(
+        name=name,
+        targets=(
+            PcTarget(
+                piece=lock.piece,
+                rot=lock.final_rot,
+                row=lock.final_row + 5,
+                col=lock.final_col,
+                cleared=0,
+                used_hold=lock.used_hold,
+            ),
+        ),
+        start_observation=_route_observation(board),
+    )
+
+
+class CompletionHandoffTest(unittest.TestCase):
+    def test_completion_library_defaults_to_none(self) -> None:
+        self.assertIsNone(RecoveryConfig().completion_route_library)
+
+    def test_commits_a_completion_route_after_stage_one(self) -> None:
+        board = _osilz_board()
+        stage_one, stage_two, _residue = _staged_routes(board, _cheap_pc())
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary((stage_one,)),
+                completion_route_library=PcTransitionLibrary((stage_two,)),
+            )
+        )
+
+        first = policy.choose(board, score_state=None)
+        self.assertIsNotNone(first)
+        self.assertEqual(first.source, "pc-route")
+        second = policy.choose(first.lock.board, score_state=None)
+
+        self.assertIsNotNone(second)
+        self.assertEqual(second.source, "pc-route")
+        target = stage_two.targets[0]
+        self.assertEqual(
+            (second.lock.piece, second.lock.final_rot, second.lock.final_row,
+             second.lock.final_col, second.lock.lines_cleared),
+            (target.piece, target.rot, target.row, target.col, target.cleared),
+        )
+        self.assertEqual(policy.pc_funnel.route_commit, 2)
+        self.assertEqual(policy.pc_funnel.route_pieces, 2)
+        self.assertEqual(policy.pc_funnel.route_bail, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_completion, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+
+    def test_the_stage_boundary_is_the_route_length_not_a_lock_index(self) -> None:
+        # A two-lock stage 1 hands off on the third piece, not the second. Any
+        # boundary read from a lock count instead of len(route.targets) would
+        # cut a hold-I PCO (six setup locks) and a no-hold variant (seven) at
+        # the same place, and one of the two would be wrong.
+        board = _osilz_board()
+        stage_one, stage_two, _residue = _staged_routes(
+            board, _cheap_pc(), stage_one_locks=2
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary((stage_one,)),
+                completion_route_library=PcTransitionLibrary((stage_two,)),
+            )
+        )
+
+        first = policy.choose(board, score_state=None)
+        second = policy.choose(first.lock.board, score_state=None)
+        # Still stage 1: the second piece drains the live commitment, it does
+        # not re-commit, and the completion library is not consulted at all.
+        self.assertEqual(second.source, "pc-route")
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_completion, 0)
+
+        third = policy.choose(second.lock.board, score_state=None)
+
+        self.assertIsNotNone(third)
+        self.assertEqual(third.source, "pc-route")
+        self.assertEqual(policy.pc_funnel.route_commit, 2)
+        self.assertEqual(policy.pc_funnel.route_pieces, 3)
+
+    def test_a_completion_coverage_gap_is_not_a_setup_miss(self) -> None:
+        # The genuine ~15% failure rate of the PCO: bag 2 arrived in an
+        # ordering the completion library holds no route for. Expected, and it
+        # must not read as a stage-1 gap -- those two numbers drive opposite
+        # fixes, one "generate more openers", one "nothing to fix".
+        board = _osilz_board()
+        stage_one, _stage_two, residue = _staged_routes(board, _cheap_pc())
+        elsewhere = _parse_blitz_rust_boundary("S,-,ZJLIO,1")
+        mismatched = PcRoute(
+            name="elsewhere",
+            targets=(target_from_lock(cached_legal_locks(residue)[0]),),
+            start_observation=PcRouteObservation(
+                current=elsewhere[0],
+                hold=None,
+                preview=tuple(elsewhere[2]),
+                next_queue_bag_index=elsewhere[3],
+            ),
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary((stage_one,)),
+                completion_route_library=PcTransitionLibrary((mismatched,)),
+            )
+        )
+
+        first = policy.choose(board, score_state=None)
+        second = policy.choose(first.lock.board, score_state=None)
+
+        self.assertTrue(second is None or second.source != "pc-route")
+        self.assertEqual(policy.pc_funnel.route_miss_completion, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 0)
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+
+    def test_a_stage_one_gap_still_charges_the_setup_counter(self) -> None:
+        # The other half of the parameterisation, with both libraries wired: an
+        # empty-board gap must stay on route_miss_setup. Shared logic that
+        # charged one counter for both stages would pass the stage-2 test above
+        # and silently relabel every stage-1 gap.
+        board = _osilz_board()
+        _stage_one, stage_two, _residue = _staged_routes(board, _cheap_pc())
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary(()),
+                completion_route_library=PcTransitionLibrary((stage_two,)),
+            )
+        )
+
+        decision = policy.choose(board, score_state=None)
+
+        self.assertTrue(decision is None or decision.source != "pc-route")
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_completion, 0)
+
+    def test_a_stacked_board_never_reaches_the_completion_lookup(self) -> None:
+        # Without the pre-filter this lookup would re-key the library on every
+        # piece for the rest of the game rather than only at the PCO residue,
+        # and would bury the funnel in misses that mean nothing.
+        board = _overhang_board()
+        route = PcRoute(
+            name="completion",
+            targets=(target_from_lock(cached_legal_locks(board)[0]),),
+            start_observation=_route_observation(board),
+        )
+        config = _cheap_pc(
+            completion_route_library=PcTransitionLibrary((route,))
+        )
+        # The route itself is live and keyed: drop the pre-filter and it
+        # commits, so this test fails for the reason it claims to.
+        self.assertFalse(_board_is_pc_able(board, config))
+        state = _CommitmentState()
+
+        result = _default_pc_hook(board, config, state)
+
+        self.assertTrue(result is None or result.source != "pc-route")
+        self.assertIsNone(state.route)
+        self.assertEqual(state.funnel.route_commit, 0)
+        # Not even a miss: the lookup never ran.
+        self.assertEqual(state.funnel.route_miss_completion, 0)
+
+    def test_the_completion_library_is_not_consulted_at_the_empty_board(self) -> None:
+        # Stage 2 is keyed to the residue. Consulting it at the empty board
+        # would let a completion route stand in for the setup it completes.
+        board = _osilz_board()
+        route = _two_step_route(board, name="completion")
+        config = _cheap_pc(
+            completion_route_library=PcTransitionLibrary((route,))
+        )
+        state = _CommitmentState()
+
+        result = _default_pc_hook(board, config, state)
+
+        self.assertTrue(result is None or result.source != "pc-route")
+        self.assertIsNone(state.route)
+        self.assertEqual(state.funnel.route_commit, 0)
+        self.assertEqual(state.funnel.route_miss_completion, 0)
+
+    def test_a_defective_completion_route_is_never_committed(self) -> None:
+        # PcTransitionLibrary hands _unkeyed back for EVERY lookup, so an
+        # unkeyed completion route would otherwise be run against residues it
+        # was never built for. The defect counter is shared with stage 1 and
+        # means exactly the same thing here.
+        board = _osilz_board()
+        stage_one, stage_two, _residue = _staged_routes(board, _cheap_pc())
+        unkeyed = PcRoute(
+            name="unkeyed", targets=stage_two.targets, start_observation=None
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary((stage_one,)),
+                completion_route_library=PcTransitionLibrary((unkeyed,)),
+            )
+        )
+
+        first = policy.choose(board, score_state=None)
+        second = policy.choose(first.lock.board, score_state=None)
+
+        self.assertTrue(second is None or second.source != "pc-route")
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 1)
+        # A malformed route is neither a coverage gap nor a replay failure.
+        self.assertEqual(policy.pc_funnel.route_miss_completion, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 0)
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+
+    def test_an_unresolvable_completion_candidate_is_not_a_coverage_gap(self) -> None:
+        # A route WAS keyed to this residue and would not replay on it: a
+        # correctness bug, not the expected 15%. Nor is it a bail -- nothing
+        # was ever live to abandon.
+        board = _osilz_board()
+        stage_one, _stage_two, residue = _staged_routes(board, _cheap_pc())
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(
+                opener_route_library=PcTransitionLibrary((stage_one,)),
+                completion_route_library=PcTransitionLibrary(
+                    (_unresolvable_route(residue),)
+                ),
+            )
+        )
+
+        first = policy.choose(board, score_state=None)
+        second = policy.choose(first.lock.board, score_state=None)
+
+        self.assertTrue(second is None or second.source != "pc-route")
+        self.assertEqual(policy.pc_funnel.route_miss_unresolvable, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_completion, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_defective, 0)
+        self.assertEqual(policy.pc_funnel.route_bail, 0)
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+        self.assertIsNone(policy._commitment_state.route)
+
+    def test_no_completion_library_leaves_the_residue_alone(self) -> None:
+        # Strictly opt-in: with completion_route_library left at None, stage-1
+        # exhaustion falls through exactly the way it did before this existed.
+        board = _osilz_board()
+        stage_one, _stage_two, _residue = _staged_routes(board, _cheap_pc())
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((stage_one,)))
+        )
+
+        first = policy.choose(board, score_state=None)
+        second = policy.choose(first.lock.board, score_state=None)
+
+        self.assertTrue(second is None or second.source != "pc-route")
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_completion, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+
+    def test_the_shared_commit_clears_a_stale_lock_count(self) -> None:
+        # route, index, and lock count have to move together: a lock count left
+        # over from a previous route reads as a board that failed to advance
+        # and bails the new route on its very first emit. Every path that
+        # reaches this helper today happens to have zeroed the field already
+        # -- the empty-board reset zeroes it for stage 1, and _drop_route
+        # zeroes it when the setup route exhausts into stage 2 -- so nothing
+        # else in this file would notice the call site dropping _commit_route
+        # for a bare state.route = candidate. The helper must not lean on its
+        # callers for that.
+        board = _osilz_board()
+        route = _two_step_route(board, name="fresh")
+        state = _CommitmentState()
+        state.route_lock_count = 99
+
+        emitted = _commit_library_route(
+            board,
+            state,
+            _cheap_pc(),
+            PcTransitionLibrary((route,)),
+            coverage_gap_counter="route_miss_completion",
+        )
+
+        self.assertIsNotNone(emitted)
+        self.assertEqual(emitted.source, "pc-route")
+        self.assertIs(state.route, route)
+        self.assertEqual(state.funnel.route_commit, 1)
+        self.assertEqual(state.funnel.route_bail, 0)
