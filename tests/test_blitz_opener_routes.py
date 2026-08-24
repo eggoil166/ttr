@@ -13,13 +13,49 @@ from ttr.agent.blitz.route_exec import (
     resolve_target,
     target_from_lock,
 )
-from ttr.agent.input_planner import cached_legal_locks
+from ttr.agent.input_planner import cached_legal_locks, legal_locks
+from ttr.board import SpinKind
 from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
+
+# Two garbage rows shaped so that one T landing is reachable only by tucking
+# under the col-4 overhang, i.e. only when soft drops are enumerated.
+_OVERHANG_ROWS = (".X..X..X.X", ".X....X.X.")
 
 
 def _osilz_board():
     current, hold, preview, bag_index = _parse_blitz_rust_boundary("T,-,OSILZ,1")
     return _board_from_blitz_rust_boundary(current, hold, preview, bag_index)
+
+
+def _overhang_board():
+    mask = sum(
+        1 << (row_index * 10 + col)
+        for row_index, row in enumerate(_OVERHANG_ROWS)
+        for col, cell in enumerate(row)
+        if cell == "X"
+    )
+    current, hold, preview, bag_index = _parse_blitz_rust_boundary("T,-,OSILZ,1")
+    return _board_from_blitz_rust_boundary(
+        current, hold, preview, bag_index, initial_mask=mask, mask_lines=len(_OVERHANG_ROWS)
+    )
+
+
+def _soft_drop_only_lock(board):
+    def landing(lock):
+        return (
+            lock.piece,
+            lock.final_rot,
+            lock.final_row,
+            lock.final_col,
+            lock.lines_cleared,
+            lock.used_hold,
+        )
+
+    hard_drop = {landing(lock) for lock in legal_locks(board, include_soft_drop=False)}
+    for lock in legal_locks(board, include_soft_drop=True):
+        if landing(lock) not in hard_drop:
+            return lock
+    return None
 
 
 class PcTargetHoldTest(unittest.TestCase):
@@ -95,3 +131,52 @@ class ReplayRouteTest(unittest.TestCase):
                         col=first.final_col, cleared=0, used_hold=first.used_hold)
         route = PcRoute(name="dead", targets=(target_from_lock(first), dead))
         self.assertIsNone(replay_route(board, route))
+
+
+class TargetFromLockTest(unittest.TestCase):
+    def test_records_cleared_and_spin_kind(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        target = target_from_lock(lock)
+        self.assertEqual(target.cleared, lock.lines_cleared)
+        self.assertIs(target.expected_spin_kind, lock.board.lock_metadata[-1].spin_kind)
+
+    def test_records_a_real_spin_kind_when_the_landing_is_a_spin(self) -> None:
+        board = _overhang_board()
+        lock = _soft_drop_only_lock(board)
+        self.assertIsNotNone(lock)
+        target = target_from_lock(lock)
+        self.assertIs(target.expected_spin_kind, SpinKind.MINI)
+
+
+class ResolveTargetDiscriminationTest(unittest.TestCase):
+    def test_spin_kind_mismatch_does_not_resolve(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        self.assertIs(lock.board.lock_metadata[-1].spin_kind, SpinKind.NONE)
+        demands_spin = PcTarget(
+            piece=lock.piece, rot=lock.final_rot, row=lock.final_row,
+            col=lock.final_col, cleared=lock.lines_cleared,
+            expected_spin_kind=SpinKind.FULL, used_hold=lock.used_hold,
+        )
+        self.assertIsNone(resolve_target(board, demands_spin))
+
+    def test_cleared_mismatch_does_not_resolve(self) -> None:
+        board = _osilz_board()
+        lock = cached_legal_locks(board)[0]
+        self.assertEqual(lock.lines_cleared, 0)
+        demands_clear = PcTarget(
+            piece=lock.piece, rot=lock.final_rot, row=lock.final_row,
+            col=lock.final_col, cleared=1, used_hold=lock.used_hold,
+        )
+        self.assertIsNone(resolve_target(board, demands_clear))
+
+    def test_soft_drop_only_landing_resolves(self) -> None:
+        board = _overhang_board()
+        lock = _soft_drop_only_lock(board)
+        self.assertIsNotNone(lock)
+        resolved = resolve_target(board, target_from_lock(lock))
+        self.assertIsNotNone(resolved)
+        self.assertEqual(resolved.final_row, lock.final_row)
+        self.assertEqual(resolved.final_col, lock.final_col)
+        self.assertIs(resolved.board.lock_metadata[-1].spin_kind, SpinKind.MINI)
