@@ -72,26 +72,40 @@ Two libraries are generated and committed as JSON under `data/blitz/`:
 - `pco_setup_routes.json` — stage 1. Keyed on the bag-1 observation.
 - `pco_completion_routes.json` — stage 2. Keyed on the observation at the stage boundary.
 
-### 2. Route generator (offline, pure Python)
+### 2. Route generator (offline)
 
 A driver script `build_opener_routes.py`, run once, output committed to git. Never
 invoked at play time.
 
-It uses the **pure-Python** exact solvers in `pc_solver.py`
-(`solve_visible_four_line_pc`, `solve_visible_pc_completion`), not
-`coverage.py::opener_pc_exact` — the latter calls `solve_rust_pc_boundary` and so
-depends on the `pc_core` Rust binary. The per-prefix search is three pieces into a
-known residue, which is small enough that pure Python is comfortable offline.
+**Primary solver: the existing `pc_core` Rust crate**, reached through
+`rust_core.solve_rust_pc_boundary` — the same path `coverage.py::opener_pc_exact`
+already uses. It is exact, already built (`target/release/blitz_pc_core.exe`, with
+`lto = true`), and fast enough that the enumeration below is not a concern.
+
+**Cross-check oracle: the pure-Python solvers** in `pc_solver.py`
+(`solve_visible_four_line_pc`, `solve_visible_pc_completion`). These are *not* the
+generator — they run over a sample of the generated routes and must agree with the
+Rust result. Two independently written exact solvers agreeing is materially stronger
+evidence against the coordinate-bridge risk than either one self-reporting success.
 
 Procedure:
 
 1. Enumerate the 5040 bag-1 orderings. For each, derive the stage-1 setup placement
    sequence for the hold-I PCO and record it as a `PcRoute`.
-2. For each resulting residue, enumerate bag-2 prefixes and call
-   `solve_visible_pc_completion` to obtain the completion, recorded as a stage-2
-   `PcRoute` keyed on the observation at the stage boundary.
+2. **Deduplicate to distinct residues** before solving completions. The PCO setup
+   collapses many bag-1 orderings onto the same residue shape, and a completion
+   depends only on the residue plus the bag-2 prefix — so the completion search is
+   over `distinct residues x bag-2 prefixes`, not `5040 x 5040`. Solve each with
+   `solve_rust_pc_boundary`, recorded as a stage-2 `PcRoute` keyed on the
+   observation at the stage boundary.
 3. Record the measured coverage (solved prefixes / total prefixes) in the library
    metadata, so the achieved rate is a checked-in fact rather than a claim.
+
+**Performance note.** `rust_core` invokes `pc_core` as a **subprocess per call**,
+which at this problem size costs more than the solve itself. The dedupe in step 2 is
+the primary mitigation. If process spawn still dominates, add a batch subcommand to
+`pc_core` that reads many states from stdin and emits one result stream — rather
+than reaching for a different solver.
 
 ### 3. Route executor (the wiring)
 
@@ -177,10 +191,12 @@ wrong rather than the concept, since 61.19% is the no-hold-I PCO rate.
 ## Risks
 
 - **Coordinate/orientation bridge** between the generator's placement reasoning and
-  ttr's `Board`. Highest-likelihood failure. Mitigated by the hard import gate above.
+  ttr's `Board`. Highest-likelihood failure. Mitigated twice: by the hard import
+  gate, and by the pure-Python cross-check oracle disagreeing with the Rust solver
+  if either side's conventions are off.
 - **Hold discipline.** The 84.64% figure assumes I is held correctly throughout. If
   the executor's hold usage drifts from the route's assumption, the rate collapses
   toward 61.19%. Route targets must record hold usage explicitly.
-- **Generator runtime.** 5040 orderings x bag-2 prefixes in pure Python. Offline and
-  one-shot, but if it proves too slow the fallback is to generate over canonical
-  bag-1 equivalence classes rather than all orderings.
+- **Generator runtime.** Largely retired by using `pc_core` plus the residue dedupe;
+  the residual cost is subprocess spawn, not search. Escalation path is a `pc_core`
+  batch subcommand, not a change of solver.
