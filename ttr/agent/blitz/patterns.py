@@ -30,6 +30,7 @@ class PcTarget:
     expected_hard_drop_cells: int | None = None
     expected_soft_drop_cells: int | None = None
     expected_score_delta: int | None = None
+    used_hold: bool = False
 
 
 @dataclass(frozen=True)
@@ -229,6 +230,7 @@ def pc_target_to_data(target: PcTarget) -> dict[str, Any]:
         "expected_hard_drop_cells": target.expected_hard_drop_cells,
         "expected_soft_drop_cells": target.expected_soft_drop_cells,
         "expected_score_delta": target.expected_score_delta,
+        "used_hold": target.used_hold,
     }
 
 
@@ -257,6 +259,7 @@ def pc_target_from_data(data: object) -> PcTarget:
             if data.get("expected_score_delta") is None
             else int(data["expected_score_delta"])
         ),
+        used_hold=bool(data.get("used_hold", False)),
     )
 
 
