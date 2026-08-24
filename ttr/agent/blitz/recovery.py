@@ -11,7 +11,7 @@ from .pc_solver import PerfectClearPlan
 from .value_eval import covered_cells
 from .value_policy import ValueConfig, choose_value_lock
 from .pc_feasibility import FeasibilityMode, pc_feasible, pc_funnel_levels
-from .patterns import PcRoute
+from .patterns import PcRoute, PcTransitionLibrary, _route_observation
 from .route_exec import resolve_target
 from .rust_core import (
     DEFAULT_RUST_PC_SIGNATURES,
@@ -103,6 +103,10 @@ class RecoveryConfig:
     pc_reentry_unseen_length: int = 5
     pc_reentry_screen_tails: int = 24
     pc_reentry_max_lead: int = 4
+    # Committed opener routes. None = disabled, which is today's behaviour.
+    # A library here replaces the opener's per-piece belief re-search with
+    # deterministic execution of a pre-computed, replay-validated route.
+    opener_route_library: "PcTransitionLibrary | None" = None
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -365,6 +369,18 @@ def _drop_route(state, *, bail: bool = False) -> None:
         state.funnel.route_bail += 1
 
 
+def _commit_route(state, route: PcRoute) -> None:
+    """Commit ``route`` as the active commitment, from its first target.
+
+    All three fields move together on purpose. ``route_lock_count`` is an
+    expectation about the *previous* route's last emit; left behind, it reads
+    as a board that failed to advance and bails the new route's first piece.
+    """
+    state.route = route
+    state.route_index = 0
+    state.route_lock_count = None
+
+
 def _rank_reentry(board, config: RecoveryConfig):
     """Sampled belief screen; return the best candidate iff it clears the
     coverage threshold (a near-guaranteed re-entry), else None."""
@@ -472,9 +488,17 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         state.reentry_in_progress = False
         # A route that reaches empty early (an unplanned PC mid-route) must
         # not keep draining its remaining targets onto a fresh board.
+        if state.route is not None:
+            state.funnel.route_complete += 1
         state.route = None
         state.route_index = 0
         state.route_lock_count = None
+    # Drain an in-flight commitment first: a committed route outranks every
+    # search below it, which is the whole point of committing.
+    if state.route is not None:
+        emitted = _emit_route(board, state, config)
+        if emitted is not None:
+            return emitted
     if state.queued:
         emitted = _emit_queued(board, state, config)
         if emitted is not None:
@@ -506,6 +530,22 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             # commitment now instead of zombie-retrying the (expensive) solve
             # every piece until max_locks mechanically exhausts.
             state.active = False
+    # Stage 1: at the empty board, prefer a pre-computed opener route over the
+    # per-piece re-search below. Strictly opt-in: no library, no change.
+    if at_empty and config.opener_route_library is not None:
+        for candidate in config.opener_route_library.routes_for_observation(
+            _route_observation(board)
+        ):
+            if not candidate.targets:
+                continue
+            _commit_route(state, candidate)
+            emitted = _emit_route(board, state, config)
+            if emitted is not None:
+                state.funnel.route_commit += 1
+                return emitted
+        # _emit_route has already dropped any candidate that failed to resolve,
+        # so the state is clean; fall through to the existing search.
+        state.funnel.route_miss_setup += 1
     if at_empty:
         choice = choose_rust_pc_lock(
             board,

@@ -4,13 +4,18 @@ import unittest
 
 from ttr.agent.blitz.patterns import (
     PcRoute,
+    PcRouteObservation,
     PcTarget,
+    PcTransitionLibrary,
+    _route_observation,
     pc_target_from_data,
     pc_target_to_data,
 )
 from ttr.agent.blitz.recovery import (
     RecoveryConfig,
+    RecoveryPolicy,
     _CommitmentState,
+    _commit_route,
     _default_pc_hook,
     _emit_route,
 )
@@ -444,3 +449,164 @@ class RouteAllClearResetTest(unittest.TestCase):
         self.assertIsNone(state.route)
         self.assertEqual(state.route_index, 0)
         self.assertIsNone(state.route_lock_count)
+
+
+# A tiny PC budget: these tests care about whether a *route* is committed, not
+# about what the (expensive) Rust PC solver would otherwise find at the empty
+# board, so the fall-through path is made cheap rather than representative.
+def _cheap_pc(**kwargs) -> RecoveryConfig:
+    return RecoveryConfig(
+        pc_max_locks=1,
+        pc_max_lines=1,
+        pc_tail_limit=1,
+        pc_candidate_limit=1,
+        pc_max_states=1,
+        **kwargs,
+    )
+
+
+def _two_step_route(board, name: str = "stage1") -> PcRoute:
+    """A replayable two-target route keyed to ``board``'s own observation."""
+    first = cached_legal_locks(board)[0]
+    second = cached_legal_locks(first.board)[0]
+    return PcRoute(
+        name=name,
+        targets=(target_from_lock(first), target_from_lock(second)),
+        start_observation=_route_observation(board),
+    )
+
+
+class CommitRouteTest(unittest.TestCase):
+    def test_commit_clears_the_previous_lock_count_expectation(self) -> None:
+        # route_lock_count is an expectation about the *previous* route's last
+        # emit. Carried into a new route it bails that route's first piece, so
+        # committing must zero it alongside the index.
+        state = _CommitmentState()
+        state.route = PcRoute(name="stale", targets=())
+        state.route_index = 3
+        state.route_lock_count = 99
+
+        fresh = PcRoute(name="fresh", targets=())
+        _commit_route(state, fresh)
+
+        self.assertIs(state.route, fresh)
+        self.assertEqual(state.route_index, 0)
+        self.assertIsNone(state.route_lock_count)
+        # Replacing a commitment is not a bail.
+        self.assertEqual(state.funnel.route_bail, 0)
+
+
+class OpenerRouteWiringTest(unittest.TestCase):
+    def test_library_defaults_to_none_so_behaviour_is_unchanged(self) -> None:
+        self.assertIsNone(RecoveryConfig().opener_route_library)
+
+    def test_empty_board_commits_a_matching_route(self) -> None:
+        board = _osilz_board()
+        route = _two_step_route(board)
+        first = cached_legal_locks(board)[0]
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((route,)))
+        )
+
+        decision = policy.choose(board, score_state=None)
+
+        self.assertIsNotNone(decision)
+        self.assertEqual(decision.source, "pc-route")
+        self.assertEqual(decision.lock.final_state, first.final_state)
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+        self.assertEqual(policy.pc_funnel.route_pieces, 1)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 0)
+        self.assertEqual(policy.pc_funnel.route_bail, 0)
+
+    def test_committed_route_drains_on_the_following_piece(self) -> None:
+        # The drain must run ahead of the queued/active hooks, so the second
+        # piece comes from the commitment rather than from a fresh search.
+        board = _osilz_board()
+        route = _two_step_route(board)
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((route,)))
+        )
+
+        first = policy.choose(board, score_state=None)
+        self.assertIsNotNone(first)
+        second = policy.choose(first.lock.board, score_state=None)
+
+        self.assertIsNotNone(second)
+        self.assertEqual(second.source, "pc-route")
+        target = route.targets[1]
+        self.assertEqual(
+            (second.lock.piece, second.lock.final_rot, second.lock.final_row,
+             second.lock.final_col, second.lock.lines_cleared),
+            (target.piece, target.rot, target.row, target.col, target.cleared),
+        )
+        self.assertEqual(policy.pc_funnel.route_pieces, 2)
+        # One commitment covered both pieces: no re-commit, no bail.
+        self.assertEqual(policy.pc_funnel.route_commit, 1)
+        self.assertEqual(policy.pc_funnel.route_bail, 0)
+
+    def test_no_matching_route_falls_through(self) -> None:
+        board = _osilz_board()
+        other = _parse_blitz_rust_boundary("S,-,ZJLIO,1")
+        # Real targets, so the test discriminates: were the observation key
+        # ignored, this route would commit and emit rather than being skipped.
+        mismatched = PcRoute(
+            name="elsewhere",
+            targets=_two_step_route(board).targets,
+            start_observation=PcRouteObservation(
+                current=other[0],
+                hold=None,
+                preview=tuple(other[2]),
+                next_queue_bag_index=other[3],
+            ),
+        )
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((mismatched,)))
+        )
+
+        decision = policy.choose(board, score_state=None)
+
+        # Falls through to the existing hooks rather than erroring.
+        self.assertTrue(decision is None or decision.source != "pc-route")
+        self.assertIsNone(policy._commitment_state.route)
+        self.assertEqual(policy.pc_funnel.route_commit, 0)
+        self.assertEqual(policy.pc_funnel.route_miss_setup, 1)
+
+    def test_the_all_clear_reset_runs_before_a_new_commitment(self) -> None:
+        # Ordering guard. Committing ahead of the empty-board reset returns
+        # early and skips the reset entirely: the finished route goes uncounted
+        # and the stale PC chain survives the all-clear. Both pieces still play,
+        # so nothing else here notices.
+        board = _osilz_board()
+        route = _two_step_route(board)
+        policy = RecoveryPolicy.with_defaults(
+            _cheap_pc(opener_route_library=PcTransitionLibrary((route,)))
+        )
+        state = policy._commitment_state
+        state.route = PcRoute(name="finished", targets=())
+        state.active = True
+        state.queued = ("stale",)
+
+        decision = policy.choose(board, score_state=None)
+
+        self.assertEqual(decision.source, "pc-route")
+        self.assertIs(state.route, route)
+        self.assertEqual(policy.pc_funnel.route_complete, 1)
+        self.assertFalse(state.active)
+        self.assertEqual(state.queued, ())
+
+    def test_all_clear_counts_a_completed_route(self) -> None:
+        state = _CommitmentState()
+        state.route = PcRoute(name="done", targets=())
+        state.route_index = 2
+
+        _default_pc_hook(_osilz_board(), _cheap_pc(), state)
+
+        self.assertEqual(state.funnel.route_complete, 1)
+        self.assertIsNone(state.route)
+
+    def test_all_clear_without_a_route_counts_nothing(self) -> None:
+        state = _CommitmentState()
+
+        _default_pc_hook(_osilz_board(), _cheap_pc(), state)
+
+        self.assertEqual(state.funnel.route_complete, 0)
