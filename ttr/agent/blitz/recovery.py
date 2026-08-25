@@ -248,8 +248,19 @@ class PcFunnel:
     route_complete: int = 0
     route_bail: int = 0
     # Stage-1 and stage-2 misses are never summed: a stage-2 miss is the
-    # PCO's genuine ~15% failure rate and is expected, while a stage-1 miss
-    # should be near zero once every ordering is covered.
+    # PCO's genuine ~15% failure rate, while a stage-1 miss is a gap in the
+    # setup library's ordering coverage. Different fixes, different counters.
+    #
+    # NOT AN OPENER METRIC. Charged once per lookup at EVERY empty board for
+    # the whole game, and the opener's is only the first of them. A committed
+    # opener that perfect-clears empties the board again, stage 1 is consulted
+    # for bag 2, and that lookup misses like any other -- so the counter is
+    # INVERTED on exactly the games where the opener worked. Measured over 400
+    # seeds: charged 1 on all 126 seeds whose opener completed, and 0 on 26 of
+    # the 27 seeds whose stage-1 route committed and then found no completion.
+    # Reading "route_miss_setup >= 1" as "the opener had no route" gives the
+    # wrong answer on every success. Derive the stage-1 rate from route_commit
+    # instead; the un-conditioned ratio of this counter to seeds is meaningless.
     route_miss_setup: int = 0
     # Split out of route_miss_setup, which conflated two causes demanding
     # opposite fixes. A setup miss is a coverage gap: the library holds no
@@ -296,6 +307,16 @@ class PcFunnel:
     # malformed routes charges neither miss bucket, so a broken library makes
     # this read a false zero, which is worse than reading high. Assert
     # route_miss_defective == 0 before computing any rate from this.
+    #
+    # Latched per residue, but "residue" here means any board the completion
+    # gate admitted -- NOT only the board an opener route left. The lookup runs
+    # for the whole game, so ordinary fallback stacking that happens to be low,
+    # feasible and clean enough charges it too. Measured over 400 seeds: 234 of
+    # the 247 seeds whose stage-1 lookup MISSED still charged this counter, and
+    # they never had a residue at all. It is a valid stage-2 rate only over the
+    # seeds where a setup route actually committed, i.e. conditioned on
+    # route_commit; over the whole population it measures the shape of the
+    # fallback's stacks and nothing about the opener.
     route_miss_completion: int = 0
     # The stage-2 gate refused the board, so the library was never consulted.
     # Without this the refusal is invisible: the gate short-circuits ahead of
@@ -315,12 +336,20 @@ class PcFunnel:
     # (pieces the gate refused) and NOT as a count of distinct residues.
     # Read it yes/no, never as a population.
     #
-    # Nonzero is NOT by itself a misconfiguration. By these semantics any low,
-    # parity-feasible board with more covered cells than the budget charges it
-    # while a completion library is configured, and ordinary mid-game boards
-    # qualify. It is evidence only against a symptom: if setup routes commit
-    # and then never complete, a nonzero count here says the budget refused the
-    # residue rather than the library lacking a route for it.
+    # Nonzero is NOT by itself a misconfiguration, and in live play nonzero is
+    # the NORMAL reading. Any low, parity-feasible board carrying more covered
+    # cells than completion_trigger_max_covered charges this while a completion
+    # library is configured, and ordinary mid-game stacking produces such boards
+    # constantly. Measured over 400 seeds of real play: charged on 27% of them,
+    # every single time against a shallow fallback stack (covered 2-7, height
+    # 3-6, occupied 16-36) and NOT ONCE against a board that was a residue --
+    # the PCO residue is covered=1, height=4, occupied=24. So this does not read
+    # "a residue was turned away"; it reads "the budget refused something",
+    # which is usually just the gate working on a stack.
+    #
+    # It is evidence only against a symptom: if setup routes commit and then
+    # never complete, a nonzero count here is worth checking against the boards
+    # that charged it, because one of them may be the residue.
     route_miss_gated: int = 0
     # Neither a coverage gap nor a replay failure: the library handed back a
     # malformed route -- no start_observation (filed under _unkeyed) or no

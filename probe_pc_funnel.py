@@ -20,6 +20,25 @@ ones and prints a per-seed line plus an aggregate summary.
 ``--shards N --shard I`` takes every Nth seed of that list starting at I, so N
 processes cover it between them. The list is built once from a fixed RNG seed,
 so the shards partition the same population and their logs concatenate.
+
+DO NOT SWEEP SEQUENTIAL SEEDS. ``sweep_seeds`` draws uniformly over the 31-bit
+seed space for a reason: the TETR.IO PRNG seeded with small consecutive integers
+is badly non-uniform over bag-1 orderings. Seeds 1..2000 produce only **611
+distinct** first bags out of 5040, and they are the wrong 611 -- they
+over-represent the orderings the rigid PCO cell assignment happens to cover.
+Measured stage-1 coverage of the committed opener library:
+
+    sequential 1..2000            49.45%
+    sequential 10**6..10**6+2000  42.90%
+    uniform, rng seed 20260825    39.75%
+    uniform, rng seed 1           39.90%
+    uniform, rng seed 99          40.30%
+    uniform, rng seed 12345       39.35%
+    exhaustive ground truth       38.41%
+
+``range(N)`` is the obvious thing to reach for and it over-reports this opener
+by about eleven points. Four independent uniform draws agree with each other and
+with the ground truth; the sequential ones do not.
 """
 import random
 import sys
