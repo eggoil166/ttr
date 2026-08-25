@@ -1,31 +1,133 @@
 """Probe the PC findability funnel on 1-2 seeds. Run in the background.
 
     py -3 probe_pc_funnel.py parity_piececount 255808013 686087737
+    py -3 probe_pc_funnel.py --routes parity_piececount 255808013
+    py -3 probe_pc_funnel.py --routes --max-pieces 14 --seeds 200 parity_piececount
 
 Prints score / pc_count / longest_streak / source_counts / pc_funnel per seed so
 we can read whether re-entry fires and where the funnel collapses.
+
+``--routes`` loads the committed PCO opener/completion libraries into the config.
+The JSON is ~18 MB, so it is loaded once and shared across every seed.
+
+``--max-pieces N`` truncates each game after N locks. With N ~= 14 that isolates
+the OPENER (six stage-1 setup locks then four stage-2 completion locks) from the
+rest of the game, so the funnel counts one bag rather than a whole blitz.
+
+``--seeds K`` sweeps K deterministic pseudo-random seeds instead of the listed
+ones and prints a per-seed line plus an aggregate summary.
+
+``--shards N --shard I`` takes every Nth seed of that list starting at I, so N
+processes cover it between them. The list is built once from a fixed RNG seed,
+so the shards partition the same population and their logs concatenate.
 """
+import random
 import sys
+from collections import Counter
 
 from ttr.agent.blitz.benchmark import evaluate_recovery_seed
 from ttr.agent.blitz.recovery import RecoveryConfig
+from ttr.agent.input_planner import clear_legal_locks_cache
+
+SWEEP_RNG_SEED = 20260825
+
+
+def route_libraries():
+    """The committed PCO libraries, loaded once."""
+    from build_opener_routes import COMPLETION_PATH, SETUP_PATH
+    from ttr.agent.blitz.patterns import PcTransitionLibrary, load_pc_routes_json
+
+    return (
+        PcTransitionLibrary(load_pc_routes_json(SETUP_PATH)),
+        PcTransitionLibrary(load_pc_routes_json(COMPLETION_PATH)),
+    )
+
+
+def sweep_seeds(count):
+    rng = random.Random(SWEEP_RNG_SEED)
+    return [rng.randrange(1, 2**31 - 1) for _ in range(count)]
+
+
+def _pop(argv, flag):
+    if flag in argv:
+        argv.remove(flag)
+        return True
+    return False
+
+
+def _pop_value(argv, flag, cast):
+    if flag in argv:
+        i = argv.index(flag)
+        value = cast(argv[i + 1])
+        del argv[i : i + 2]
+        return value
+    return None
 
 
 def main(argv):
-    mode = argv[1] if len(argv) > 1 else "parity_piececount"
-    seeds = [int(s) for s in argv[2:]] or [255808013, 686087737]
-    config = RecoveryConfig(pc_feasibility_mode=mode)
-    print(f"mode={mode}")
-    for seed in seeds:
-        ev = evaluate_recovery_seed(seed, config=config)
+    argv = list(argv[1:])
+    use_routes = _pop(argv, "--routes")
+    max_pieces = _pop_value(argv, "--max-pieces", int)
+    sweep = _pop_value(argv, "--seeds", int)
+    shards = _pop_value(argv, "--shards", int)
+    shard = _pop_value(argv, "--shard", int)
+
+    mode = argv[0] if argv else "parity_piececount"
+    seeds = [int(s) for s in argv[1:]] or [255808013, 686087737]
+    if sweep is not None:
+        seeds = sweep_seeds(sweep)
+        if shards is not None:
+            seeds = seeds[shard::shards]
+
+    kwargs = {}
+    if max_pieces is not None:
+        kwargs["max_pieces"] = max_pieces
+
+    opener_library = completion_library = None
+    if use_routes:
+        opener_library, completion_library = route_libraries()
+    config = RecoveryConfig(
+        pc_feasibility_mode=mode,
+        opener_route_library=opener_library,
+        completion_route_library=completion_library,
+    )
+    print(
+        f"mode={mode} routes={use_routes} max_pieces={max_pieces} "
+        f"seeds={len(seeds)} shard={shard}/{shards}"
+    )
+    sys.stdout.flush()
+
+    totals = Counter()
+    committed = completed = cleared = 0
+    for index, seed in enumerate(seeds, 1):
+        ev = evaluate_recovery_seed(seed, config=config, **kwargs)
+        funnel = dict(ev.pc_funnel)
         print(
             f"seed={seed} score={ev.score:,} pc_count={ev.pc_count} "
             f"longest_streak={ev.longest_pc_streak} wall={ev.wall_seconds:.0f}s"
         )
         print(f"  sources: {dict(ev.source_counts)}")
-        print(f"  funnel:  {dict(ev.pc_funnel)}")
+        print(f"  funnel:  {funnel}")
         sys.stdout.flush()
+        totals.update(funnel)
+        committed += int(funnel.get("route_commit", 0) > 0)
+        completed += int(funnel.get("route_complete", 0) > 0)
+        cleared += int(ev.pc_count > 0)
+        # _LEGAL_LOCKS_CACHE grows past 2 GB on a long sweep, and several
+        # shards run at once, so drop it often rather than cheaply.
+        if index % 5 == 0:
+            clear_legal_locks_cache()
+
+    n = len(seeds)
+    if n > 1:
+        print()
+        print(f"=== {n} seeds ===")
+        print(f"seeds with route_commit>0:   {committed}/{n} = {committed / n:.1%}")
+        print(f"seeds with route_complete>0: {completed}/{n} = {completed / n:.1%}")
+        print(f"seeds with pc_count>0:       {cleared}/{n} = {cleared / n:.1%}")
+        print(f"summed funnel: {dict(sorted(totals.items()))}")
+    return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    raise SystemExit(main(sys.argv))

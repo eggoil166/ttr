@@ -31,6 +31,7 @@ from ttr.agent.blitz.patterns import (
     PcTransitionLibrary,
     _route_observation,
     board_matches_pattern,
+    load_pc_routes_json,
     pc_target_from_data,
     pc_target_to_data,
 )
@@ -2036,3 +2037,194 @@ class MainWiringTest(unittest.TestCase):
                 saved, [root / "setup.smoke.json", root / "completion.smoke.json"]
             )
             self.assertFalse((root / "setup.json").exists())
+
+
+# The bag-1 ordering the standard pattern covers, and its mirror image. Both
+# are real entries in the committed setup library; "ISZLOTJ" (which the plan
+# named) is not -- the standard assignment cannot realise it.
+_STANDARD_BAG1 = "ISTZLOJ"
+_MIRRORED_BAG1 = "IZTSJOL"
+
+_PATTERNS = {
+    "standard": STANDARD_PCO_HOLD_I,
+    "mirrored": MIRRORED_PCO_HOLD_I,
+}
+_BAG1 = {"standard": _STANDARD_BAG1, "mirrored": _MIRRORED_BAG1}
+
+
+def _route_pattern_and_bag(route: PcRoute) -> tuple[str, str]:
+    """``pco-<stage>-<pattern>-<bag order>`` split into its last two fields."""
+    parts = route.name.split("-")
+    return parts[2], parts[3]
+
+
+def _spread(routes, count):
+    """``count`` routes spanning the whole library, not its first page.
+
+    The file is written pattern by pattern and bag order by bag order, so a
+    leading slice samples one pattern and a handful of adjacent orderings. A
+    stride reaches both patterns and the whole ordering space, and it is
+    deterministic, so a failure is reproducible.
+    """
+    stride = max(1, len(routes) // count)
+    return routes[::stride][:count]
+
+
+class GeneratedLibraryTest(unittest.TestCase):
+    """Gates on the committed JSON itself, not on a freshly built route.
+
+    Everything else in this file builds its routes in-process. These read
+    ``data/blitz/pco_*_routes.json`` -- the artefact the runtime actually loads
+    -- and prove it still empties a board. A regeneration that silently changed
+    the coordinate convention, or a serialisation round-trip that lost a field,
+    shows up only here.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.setups = load_pc_routes_json(SETUP_PATH)
+        cls.completions = load_pc_routes_json(COMPLETION_PATH)
+        cls.residues = {
+            name: residue_board(_BAG1[name], pattern=pattern)
+            for name, pattern in _PATTERNS.items()
+        }
+
+    def test_the_committed_libraries_are_not_empty(self) -> None:
+        self.assertTrue(self.setups)
+        self.assertTrue(self.completions)
+
+    def test_no_committed_route_is_defective(self) -> None:
+        # This is the precondition on reading the funnel at all: the runtime
+        # charges route_miss_defective for a route that is unkeyed or has no
+        # targets, and while that counter is nonzero no coverage rate computed
+        # from the funnel means anything. Checked over every route in both
+        # libraries, not a sample -- one bad entry is enough to poison it.
+        for label, routes in (("setup", self.setups), ("completion", self.completions)):
+            for route in routes:
+                if route.start_observation is None or not route.targets:
+                    self.fail(f"{label} route {route.name!r} is defective")
+
+    def test_committed_setup_routes_leave_their_pattern_and_nothing_else(self) -> None:
+        sample = _spread(self.setups, 24)
+        # The file is standard routes then mirrored ones, so a leading slice
+        # would leave half the library unchecked. Assert the sample spans both
+        # before trusting what it says about "the committed setup routes".
+        self.assertEqual(
+            {_route_pattern_and_bag(r)[0] for r in sample}, set(_PATTERNS)
+        )
+        checked = 0
+        for route in sample:
+            pattern_name, bag_order = _route_pattern_and_bag(route)
+            pattern = _PATTERNS[pattern_name]
+            expected = frozenset().union(*pattern.values())
+
+            placed = frozenset().union(*(pattern[t.piece] for t in route.targets))
+            self.assertEqual(placed, expected, route.name)
+
+            start = Board(list(bag_order) + list(_BAG2_FILLER))
+            result = replay_route(start, route)
+            self.assertIsNotNone(result, f"{route.name} did not replay")
+            self.assertTrue(
+                board_matches_pattern(result, pattern),
+                f"{route.name} did not build the pattern",
+            )
+            checked += 1
+        self.assertEqual(checked, 24)
+
+    def test_committed_completion_routes_actually_perfect_clear(self) -> None:
+        sample = _spread(self.completions, 24)
+        self.assertEqual(
+            {_route_pattern_and_bag(r)[0] for r in sample}, set(_PATTERNS)
+        )
+        checked = 0
+        for route in sample:
+            pattern_name, bag2 = _route_pattern_and_bag(route)
+            start = completion_start_board(self.residues[pattern_name], bag2)
+            result = replay_route(start, route)
+            self.assertIsNotNone(result, f"{route.name} did not replay")
+            self.assertTrue(board_is_empty(result), f"{route.name} did not clear")
+            checked += 1
+        self.assertEqual(checked, 24)
+
+    def test_both_committed_libraries_chain_from_an_empty_board_to_an_empty_board(
+        self,
+    ) -> None:
+        """Stage 1 then stage 2, through the lookups the runtime actually uses.
+
+        The two per-stage tests above each start where the other stops; only
+        this one proves the residue stage 1 leaves is a board stage 2 has a key
+        for, and that the runtime picks the right route once it is there.
+
+        The stage-2 key CANNOT tell the two residues apart. ``_route_observation``
+        reads the queue -- current, hold, preview, bag index -- and the standard
+        and mirrored residues differ only in the board, so every stage-2 lookup
+        returns both mirrors' completions for the bag-2 ordering and exactly one
+        of them runs. ``_commit_library_route``'s ``require_all_clear`` filter is
+        the only thing that separates them, and this pins it: committing the
+        wrong mirror would place a piece or two and then bail.
+        """
+        setup_library = PcTransitionLibrary(self.setups)
+        completion_library = PcTransitionLibrary(self.completions)
+        cleared = 0
+        for pattern_name, bag1 in _BAG1.items():
+            for bag2 in ("IJLOSTZ", "TZSOLJI"):
+                with self.subTest(pattern=pattern_name, bag2=bag2):
+                    board = Board(list(bag1) + list(bag2))
+                    setup_routes = setup_library.routes_for_observation(
+                        _route_observation(board)
+                    )
+                    self.assertEqual(
+                        [r.name for r in setup_routes],
+                        [f"pco-setup-{pattern_name}-{bag1}"],
+                    )
+                    residue = replay_route(board, setup_routes[0])
+                    self.assertIsNotNone(residue)
+                    self.assertFalse(board_is_empty(residue))
+
+                    candidates = completion_library.routes_for_observation(
+                        _route_observation(residue)
+                    )
+                    self.assertEqual(
+                        sorted(r.name for r in candidates),
+                        sorted(
+                            f"pco-completion-{name}-{bag2}" for name in _PATTERNS
+                        ),
+                        "the stage-2 key should collide across the two mirrors",
+                    )
+                    runnable = [
+                        route
+                        for route in candidates
+                        if route_reaches_empty(residue, route, allow_hold=True)
+                    ]
+                    self.assertEqual(
+                        [r.name for r in runnable],
+                        [f"pco-completion-{pattern_name}-{bag2}"],
+                        "exactly the matching mirror should run on this residue",
+                    )
+
+                    # And the runtime resolves the collision the same way,
+                    # without charging a miss for the mirror it discarded.
+                    state = _CommitmentState()
+                    config = RecoveryConfig(
+                        completion_route_library=completion_library
+                    )
+                    emitted, coverage_gap = _commit_library_route(
+                        residue,
+                        state,
+                        config,
+                        completion_library,
+                        require_all_clear=True,
+                    )
+                    self.assertIsNotNone(emitted, "runtime committed nothing")
+                    self.assertFalse(coverage_gap)
+                    # Which route it committed, not merely that it committed
+                    # one: without the all-clear filter the wrong mirror emits
+                    # a first lock quite happily and derails a piece later.
+                    self.assertIsNotNone(state.route)
+                    self.assertEqual(
+                        state.route.name, f"pco-completion-{pattern_name}-{bag2}"
+                    )
+                    self.assertEqual(state.funnel.route_miss_unresolvable, 0)
+                    self.assertEqual(state.funnel.route_miss_defective, 0)
+                    cleared += 1
+        self.assertEqual(cleared, 4)
