@@ -286,6 +286,7 @@ flattest of them finds a second PC on most landings:
     [1] bag1=TIZJOLS landing hold=Z phase=5 bridges=412 tried=3 pc2=YES
     [2] bag1=JITOZSL landing hold=Z phase=5 bridges=452 tried=3 pc2=YES
     [3] bag1=ZTLOSIJ landing hold=Z phase=5 bridges=339 tried=3 pc2=no
+    [4] bag1=LZSOTIJ landing hold=J phase=5 bridges=736 tried=3 pc2=YES
 
 An earlier two-landing pass at two bridges each was 2/2. **Treat these as
 existence evidence, not a rate** — the sample is small, and it is a lower bound
