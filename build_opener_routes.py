@@ -462,8 +462,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         type=int,
         default=None,
         help=(
-            "truncate BOTH sweeps for a smoke run; output goes to *.smoke.json "
-            "and the committed libraries are left alone"
+            "truncate BOTH sweeps for a smoke run. ANY value of this flag sends "
+            "output to *.smoke.json and leaves the committed libraries alone -- "
+            "including --bag1-limit 5040, which truncates nothing. Passing the "
+            "flag at all is what redirects the output, not whether it shrinks "
+            "the sweep."
         ),
     )
     return parser.parse_args(argv)

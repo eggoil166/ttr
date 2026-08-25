@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
+
+import build_opener_routes
 
 from build_opener_routes import (
     COMPLETION_PATH,
@@ -1927,3 +1932,107 @@ class SmokeRunTest(unittest.TestCase):
         bag1, bag2 = _sweep_orderings(60)
         self.assertEqual(len(bag1), 60)
         self.assertEqual(len(bag2), 60)
+
+
+class MainWiringTest(unittest.TestCase):
+    """What main() hands down to the writers and the sweeps.
+
+    SmokeRunTest pins _sweep_orderings and _output_paths in isolation, which
+    leaves the call site that consumes them unguarded: main() reverting to the
+    module constants, or passing _BAG_ORDERINGS to build_completion_routes,
+    would pass every other test in this file. That gap is worth closing here
+    rather than deferring, because the failure it guards is irreversible -- a
+    truncated run landing on the canonical paths destroys a two-and-a-half-hour
+    artefact, and the run that does it is the one someone reaches for after a
+    long sweep dies.
+
+    The sweeps and the writers are patched out, so this is seconds, not hours:
+    the wiring is the whole subject.
+    """
+
+    def _run(self, argv, root: Path):
+        """Run main() with the sweeps stubbed; return what it handed down."""
+        saved: list[Path] = []
+        swept: list[tuple[str, ...]] = []
+        completed: list[tuple[str, ...]] = []
+
+        def fake_sweep(pattern, pattern_name, orderings):
+            swept.append(tuple(orderings))
+            return (), ("IJLOSTZ",), None, {"orderings_solved": 1}
+
+        def fake_completions(residue, orderings, *, name):
+            completed.append(tuple(orderings))
+            return (), {"orderings_rate": 0.5}
+
+        with (
+            mock.patch.object(build_opener_routes, "SETUP_PATH", root / "setup.json"),
+            mock.patch.object(
+                build_opener_routes, "COMPLETION_PATH", root / "completion.json"
+            ),
+            mock.patch.object(
+                build_opener_routes, "COVERAGE_PATH", root / "coverage.json"
+            ),
+            mock.patch.object(build_opener_routes, "_sweep_setup_routes", fake_sweep),
+            mock.patch.object(
+                build_opener_routes, "build_completion_routes", fake_completions
+            ),
+            mock.patch.object(
+                build_opener_routes,
+                "save_pc_routes_json",
+                lambda routes, path: saved.append(Path(path)),
+            ),
+        ):
+            self.assertEqual(build_opener_routes.main(argv), 0)
+        return saved, swept, completed
+
+    def test_a_full_run_writes_the_canonical_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saved, swept, completed = self._run([], root)
+
+            self.assertEqual(saved, [root / "setup.json", root / "completion.json"])
+            self.assertTrue((root / "coverage.json").exists())
+
+    def test_a_full_run_sweeps_every_ordering_at_both_stages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _saved, swept, completed = self._run([], Path(tmp))
+
+            self.assertEqual([len(o) for o in swept], [5040, 5040])
+            self.assertEqual([len(o) for o in completed], [5040, 5040])
+
+    def test_a_truncated_run_cannot_touch_the_canonical_paths(self) -> None:
+        # The irreversible one. Not just "it wrote the smoke paths" but "the
+        # committed files were never opened".
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saved, _swept, _completed = self._run(["--bag1-limit", "60"], root)
+
+            self.assertEqual(
+                saved, [root / "setup.smoke.json", root / "completion.smoke.json"]
+            )
+            self.assertTrue((root / "coverage.smoke.json").exists())
+            for name in ("setup.json", "completion.json", "coverage.json"):
+                with self.subTest(name=name):
+                    self.assertFalse((root / name).exists())
+
+    def test_a_truncated_run_truncates_both_stages(self) -> None:
+        # Stage 2 reading _BAG_ORDERINGS instead of the truncated set is the
+        # difference between a two-minute smoke run and an hour-long one.
+        with tempfile.TemporaryDirectory() as tmp:
+            _saved, swept, completed = self._run(["--bag1-limit", "60"], Path(tmp))
+
+            self.assertEqual([len(o) for o in swept], [60, 60])
+            self.assertEqual([len(o) for o in completed], [60, 60])
+
+    def test_a_full_size_limit_still_writes_smoke_paths(self) -> None:
+        # --bag1-limit 5040 truncates nothing, so the flag name suggests it is
+        # a real run. Passing the flag at all is what redirects the output.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saved, swept, _completed = self._run(["--bag1-limit", "5040"], root)
+
+            self.assertEqual([len(o) for o in swept], [5040, 5040])
+            self.assertEqual(
+                saved, [root / "setup.smoke.json", root / "completion.smoke.json"]
+            )
+            self.assertFalse((root / "setup.json").exists())
