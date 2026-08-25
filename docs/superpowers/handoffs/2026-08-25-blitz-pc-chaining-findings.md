@@ -287,9 +287,10 @@ flattest of them finds a second PC on most landings:
     [2] bag1=JITOZSL landing hold=Z phase=5 bridges=452 tried=3 pc2=YES
     [3] bag1=ZTLOSIJ landing hold=Z phase=5 bridges=339 tried=3 pc2=no
     [4] bag1=LZSOTIJ landing hold=J phase=5 bridges=736 tried=3 pc2=YES
+    [5] bag1=OTSLZIJ landing hold=L phase=5 bridges=412 tried=3 pc2=no
 
-An earlier two-landing pass at two bridges each was 2/2. **Treat these as
-existence evidence, not a rate** — the sample is small, and it is a lower bound
+Three of the first five, plus 2/2 on an earlier two-landing pass at two bridges
+each. **Treat these as existence evidence, not a rate** — the sample is small, and it is a lower bound
 twice over: three bridges out of four hundred, and a budget-limited solve whose
 negatives are not proof. A fifteen-landing run was still in flight when this was
 written; it is ~7 minutes per landing, dominated by the seven-lock solve, and
