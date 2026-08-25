@@ -1488,7 +1488,16 @@ class SetupRouteTest(unittest.TestCase):
         # patterns._target_locks -- the resolver this route is replayed through
         # at runtime -- enumerates soft drops, so the generator must search the
         # same universe or it silently misses routes the runtime could execute.
-        route = build_setup_route(_TUCK_BAG_ORDER, pattern=_TUCK_PATTERN)
+        #
+        # require_hold=None because _TUCK_PATTERN places the I itself: the S
+        # goes down, the J is held to reach the I, and the residue holds a J.
+        # The default require_hold="I" is a statement about the two PCO
+        # assignments, which withhold the I; it is not true of every pattern,
+        # and forcing it here would reject the only realisation this fixture
+        # has and turn a soft-drop test into a hold test.
+        route = build_setup_route(
+            _TUCK_BAG_ORDER, pattern=_TUCK_PATTERN, require_hold=None
+        )
 
         self.assertIsNotNone(route)
         self.assertEqual([target.piece for target in route.targets], ["S", "I"])
@@ -2419,3 +2428,91 @@ class HoldFreeSetupRouteDefectTest(unittest.TestCase):
         self.assertEqual(
             {o: by_ordering[o] for o in stranded if by_ordering[o] > 1}, {}
         )
+
+# A bag-1 ordering the standard assignment realises whose *first* DFS solution
+# places the six pattern pieces in arrival order and therefore never picks the
+# I up. One of the 41 the pre-fix generator stranded; it also admits a
+# hold-using solution, which is what makes the fix free.
+_STRANDED_BAG_ORDER = "LOJTZSI"
+
+
+class SetupRouteHoldRequirementTest(unittest.TestCase):
+    """``require_hold`` is a search constraint, not a post-filter.
+
+    A six-lock realisation that never picks the held piece up leaves a residue
+    observed as ``(current='I', hold=None, next_queue_bag_index=0)``. Every one
+    of the 8604 completion routes is keyed ``(hold='I', bag_index=1)``, and
+    ``_compatible_start_observation`` compares ``next_queue_bag_index`` for
+    equality, so such a route runs all six of its pieces and then converts at
+    stage 2 with probability zero.
+
+    Rejecting it at the DFS base case rather than after the search returns is
+    the whole fix: ``walk`` backtracks and finds the hold-using realisation
+    instead. A post-filter would drop the ordering entirely and cost coverage.
+    """
+
+    def test_the_unconstrained_search_still_finds_the_hold_free_route(self) -> None:
+        # The negative half. Without this the constrained result below could be
+        # the only route that ever existed and the test would prove nothing.
+        route = build_setup_route(_STRANDED_BAG_ORDER, require_hold=None)
+        self.assertIsNotNone(route)
+        self.assertFalse(any(target.used_hold for target in route.targets))
+        residue = replay_route(
+            Board(list(_STRANDED_BAG_ORDER) + list(_BAG2_FILLER)), route
+        )
+        observation = _route_observation(residue)
+        self.assertEqual(
+            (observation.current, observation.hold, observation.next_queue_bag_index),
+            ("I", None, 0),
+        )
+
+    def test_the_constraint_backtracks_to_a_keyable_route(self) -> None:
+        route = build_setup_route(_STRANDED_BAG_ORDER)
+        self.assertIsNotNone(route, "the constraint must backtrack, not reject")
+        self.assertTrue(any(target.used_hold for target in route.targets))
+        residue = replay_route(
+            Board(list(_STRANDED_BAG_ORDER) + list(_BAG2_FILLER)), route
+        )
+        observation = _route_observation(residue)
+        self.assertEqual((observation.hold, observation.next_queue_bag_index), ("I", 1))
+        # Same six cells: the constraint chooses between realisations of the
+        # pattern, it does not relax the pattern.
+        self.assertTrue(board_matches_pattern(residue, STANDARD_PCO_HOLD_I))
+
+    def test_the_keyable_route_reaches_a_completion_the_stranded_one_cannot(
+        self,
+    ) -> None:
+        # The point of the whole exercise, asserted against the committed
+        # stage-2 library through the lookup the runtime uses.
+        library = PcTransitionLibrary(load_pc_routes_json(COMPLETION_PATH))
+        board = Board(list(_STRANDED_BAG_ORDER) + list(_BAG2_FILLER))
+        stranded = _route_observation(
+            replay_route(board, build_setup_route(_STRANDED_BAG_ORDER, require_hold=None))
+        )
+        keyable = _route_observation(
+            replay_route(board, build_setup_route(_STRANDED_BAG_ORDER))
+        )
+        self.assertEqual(library.routes_for_observation(stranded), ())
+        self.assertNotEqual(library.routes_for_observation(keyable), ())
+
+    def test_an_ordering_whose_first_solution_already_holds_is_untouched(self) -> None:
+        # 2087 of the 2128 committed routes are in this case. The constraint is
+        # satisfied by the first solution the DFS reaches, so it returns the
+        # same targets and the regeneration is a 41-route change, not a 2128.
+        with_hold = build_setup_route(_PCO_BAG_ORDER)
+        without = build_setup_route(_PCO_BAG_ORDER, require_hold=None)
+        self.assertEqual(with_hold.targets, without.targets)
+
+    def test_residue_board_inherits_the_constraint(self) -> None:
+        # residue_board keys the entire stage-2 library. Built from a stranded
+        # route it would key all 4302 completions to an observation no
+        # hold-using setup route can ever present -- a silently empty opener,
+        # generated over two and a half hours.
+        observation = _route_observation(residue_board(_STRANDED_BAG_ORDER))
+        self.assertEqual((observation.hold, observation.next_queue_bag_index), ("I", 1))
+
+    def test_an_ordering_the_pattern_cannot_realise_is_still_a_miss(self) -> None:
+        # The constraint must not turn a miss into a crash or a false positive.
+        self.assertIsNone(build_setup_route("ISZLOTJ"))
+        self.assertIsNone(build_setup_route("ISZLOTJ", require_hold=None))
+

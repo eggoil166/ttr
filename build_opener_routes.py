@@ -94,6 +94,10 @@ from ttr.cli import _board_from_blitz_rust_boundary
 _BAG2_FILLER = "IJLOSTZ"
 
 _PIECES = "IJLOSTZ"
+# The piece both PCO cell assignments withhold, and therefore the piece a
+# stage-1 residue must be holding for any completion route to key to it: every
+# one of the 8604 completions carries ``(hold='I', next_queue_bag_index=1)``.
+_HELD_PIECE = "I"
 # Every bag is a permutation of the seven pieces, so both stages enumerate the
 # same 5040 orderings -- bag 1 as the input to the setup search, bag 2 as the
 # key space of the completion library.
@@ -150,12 +154,25 @@ def build_setup_route(
     *,
     pattern: Pattern = STANDARD_PCO_HOLD_I,
     name: str = "pco-setup",
+    require_hold: str | None = _HELD_PIECE,
 ) -> PcRoute | None:
     """Realise ``pattern`` from a bag-1 ordering, holding the piece it omits.
 
     At each step only two pieces are placeable -- the current one and the held
     one -- so this is a DFS with branching factor two, not a search over
     placements. Returns None when the ordering cannot realise the pattern.
+
+    ``require_hold`` is the piece the residue must be holding, and it is a
+    *search constraint*, not a post-filter: a solution that leaves the wrong
+    piece in hold is rejected at the base case and the DFS keeps looking. It
+    defaults to the piece both PCO assignments withhold, because a residue that
+    is not holding it keys as ``(current='I', hold=None,
+    next_queue_bag_index=0)`` -- an observation no completion route carries, so
+    the route runs its six locks and then converts at stage 2 with probability
+    zero. Pass None for a pattern that has no held piece (the DFS then accepts
+    the first realisation it finds, whatever hold it leaves), which is the only
+    reason this is a parameter rather than a constant: ``_TUCK_PATTERN`` in the
+    tests places the I itself and holds a J.
     """
     # Board.__init__ spawns the first piece itself; do not advance the queue.
     board = Board(list(bag_order) + list(_BAG2_FILLER))
@@ -165,6 +182,15 @@ def build_setup_route(
 
     def walk(state: Board, remaining: frozenset[str]) -> tuple[PcTarget, ...] | None:
         if not remaining:
+            # Every pattern cell is filled -- but a realisation that consumed
+            # the queue's first six pieces in arrival order never picked the
+            # held piece up, and the residue it leaves is keyed to nothing in
+            # the completion library. Refusing it here rather than after the
+            # DFS returns is what makes the fix free: ``walk`` backtracks and
+            # finds the hold-using realisation instead, which every one of
+            # these orderings turns out to have.
+            if require_hold is not None and _route_observation(state).hold != require_hold:
+                return None
             return ()
         # Soft drops are enumerated because ``patterns._target_locks`` -- the
         # resolver this route is replayed through -- enumerates them too.
