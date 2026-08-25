@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import build_opener_routes
+import probe_pc_funnel
 
 from build_opener_routes import (
     COMPLETION_PATH,
@@ -2228,3 +2231,161 @@ class GeneratedLibraryTest(unittest.TestCase):
                     self.assertEqual(state.funnel.route_miss_defective, 0)
                     cleared += 1
         self.assertEqual(cleared, 4)
+
+
+class ProbeHarnessTest(unittest.TestCase):
+    """Gates on probe_pc_funnel, the harness the next measurement will reuse.
+
+    It is the thing that prints the coverage rates, so the rule that no rate is
+    computable while ``route_miss_defective`` is nonzero has to live in it as
+    code. A report saying so protects nobody who reruns the sweep.
+    """
+
+    _FUNNEL = (
+        ("route_commit", 2),
+        ("route_pieces", 10),
+        ("route_complete", 1),
+        ("route_miss_defective", 0),
+    )
+
+    def _run(self, argv, *, defective=0):
+        funnel = tuple(
+            (name, defective if name == "route_miss_defective" else value)
+            for name, value in self._FUNNEL
+        )
+        evaluation = mock.Mock(
+            score=1, pc_count=1, longest_pc_streak=1, wall_seconds=0.0,
+            source_counts=(), pc_funnel=funnel,
+        )
+        buffer = io.StringIO()
+        with (
+            mock.patch.object(
+                probe_pc_funnel, "evaluate_recovery_seed", return_value=evaluation
+            ),
+            contextlib.redirect_stdout(buffer),
+        ):
+            code = probe_pc_funnel.main(argv)
+        return code, buffer.getvalue()
+
+    def test_a_trailing_flag_names_itself_instead_of_dying_on_an_index(self) -> None:
+        # Hours into a detached sweep, an IndexError traceback in a log nobody
+        # is watching is the worst way to learn the command line was wrong.
+        with self.assertRaises(SystemExit) as raised:
+            probe_pc_funnel._pop_value(["--seeds"], "--seeds", int)
+        self.assertIn("--seeds", str(raised.exception))
+
+    def test_a_clean_run_reports_its_rates(self) -> None:
+        code, out = self._run(["probe", "--seeds", "3", "parity_piececount"])
+
+        self.assertEqual(code, 0)
+        self.assertIn("route_commit>0", out)
+        self.assertIn("route_complete>0", out)
+
+    def test_a_defective_library_suppresses_every_rate(self) -> None:
+        code, out = self._run(
+            ["probe", "--seeds", "3", "parity_piececount"], defective=1
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("route_miss_defective = 3", out)
+        # The rates must be absent, not merely accompanied by a warning: a
+        # reader who skims to the percentages would trust them.
+        self.assertNotIn("route_commit>0", out)
+        self.assertNotIn("route_complete>0", out)
+        self.assertNotIn("pc_count>0", out)
+
+    def test_the_summed_funnel_still_prints_when_the_gate_trips(self) -> None:
+        # Suppressing the diagnosis along with the rates would leave the
+        # operator with a failure and nothing to act on.
+        _code, out = self._run(
+            ["probe", "--seeds", "3", "parity_piececount"], defective=1
+        )
+
+        self.assertIn("summed funnel:", out)
+
+
+class HoldFreeSetupRouteDefectTest(unittest.TestCase):
+    """A KNOWN, DEFERRED defect in the committed setup library.
+
+    41 of the 2128 setup routes never use hold. The pattern places six pieces
+    and holds the I; when the DFS finds a six-lock solution that consumes the
+    queue's first six pieces in order, the I arrives as *current* with hold
+    still empty. That residue keys as ``(current='I', hold=None,
+    next_queue_bag_index=0)``, while all 8604 completion routes carry
+    ``(hold='I', next_queue_bag_index=1)``, and
+    ``_compatible_start_observation`` rejects the mismatch outright. The
+    completion exists and would run; the key cannot reach it.
+
+    Worth 0.69 points of opener PC rate: the exact library rate is
+    1895/5040 x 4302/5040 = 32.09%, not the 1936/5040 x 4302/5040 = 32.79% the
+    coverage metadata implies.
+
+    This test pins the defect rather than fixing it -- emitting a third keying
+    family is new scope. **If it fails because the count fell, the generator was
+    fixed: update the number here, `data/blitz/pco_route_coverage.json`'s
+    implied rate, and the task-9 report's exact figure.**
+    """
+
+    HOLD_FREE_ROUTES = 41
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.setups = load_pc_routes_json(SETUP_PATH)
+        cls.completions = load_pc_routes_json(COMPLETION_PATH)
+
+    def _hold_free(self):
+        return [
+            route
+            for route in self.setups
+            if not any(target.used_hold for target in route.targets)
+        ]
+
+    def test_the_count_of_hold_free_setup_routes_is_still_41(self) -> None:
+        self.assertEqual(len(self._hold_free()), self.HOLD_FREE_ROUTES)
+
+    def test_every_completion_route_expects_the_i_in_hold_on_bag_two(self) -> None:
+        # The other half of the mismatch. If this ever holds more than one key,
+        # the library grew a second family and the defect may be fixable by
+        # keying alone.
+        keys = {
+            (route.start_observation.hold, route.start_observation.next_queue_bag_index)
+            for route in self.completions
+        }
+        self.assertEqual(keys, {("I", 1)})
+
+    def test_a_hold_free_route_leaves_a_residue_no_completion_can_key(self) -> None:
+        library = PcTransitionLibrary(self.completions)
+        checked = 0
+        for route in self._hold_free()[:2]:
+            bag_order = route.name.split("-")[3]
+            residue = replay_route(
+                Board(list(bag_order) + list(_BAG2_FILLER)), route
+            )
+            self.assertIsNotNone(residue)
+            observation = _route_observation(residue)
+            self.assertEqual(
+                (observation.current, observation.hold,
+                 observation.next_queue_bag_index),
+                ("I", None, 0),
+            )
+            self.assertEqual(
+                library.routes_for_observation(observation),
+                (),
+                "a completion became reachable -- the defect may be fixed",
+            )
+            checked += 1
+        self.assertEqual(checked, 2)
+
+    def test_none_of_the_stranded_orderings_has_a_working_alternate_route(self) -> None:
+        # 192 orderings are covered by BOTH patterns, so a stranded one could in
+        # principle have a second, hold-using route to fall back on. None does,
+        # which is why all 41 lose stage 2 outright rather than some of them.
+        by_ordering: dict[str, int] = {}
+        for route in self.setups:
+            ordering = route.name.split("-")[3]
+            by_ordering[ordering] = by_ordering.get(ordering, 0) + 1
+        stranded = {route.name.split("-")[3] for route in self._hold_free()}
+        self.assertEqual(len(stranded), self.HOLD_FREE_ROUTES)
+        self.assertEqual(
+            {o: by_ordering[o] for o in stranded if by_ordering[o] > 1}, {}
+        )

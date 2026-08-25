@@ -2,7 +2,7 @@
 
     py -3 probe_pc_funnel.py parity_piececount 255808013 686087737
     py -3 probe_pc_funnel.py --routes parity_piececount 255808013
-    py -3 probe_pc_funnel.py --routes --max-pieces 14 --seeds 200 parity_piececount
+    py -3 probe_pc_funnel.py --routes --max-pieces 12 --seeds 400 parity_piececount
 
 Prints score / pc_count / longest_streak / source_counts / pc_funnel per seed so
 we can read whether re-entry fires and where the funnel collapses.
@@ -10,9 +10,15 @@ we can read whether re-entry fires and where the funnel collapses.
 ``--routes`` loads the committed PCO opener/completion libraries into the config.
 The JSON is ~18 MB, so it is loaded once and shared across every seed.
 
-``--max-pieces N`` truncates each game after N locks. With N ~= 14 that isolates
-the OPENER (six stage-1 setup locks then four stage-2 completion locks) from the
-rest of the game, so the funnel counts one bag rather than a whole blitz.
+``--max-pieces N`` truncates each game after N locks, isolating the OPENER from
+the rest of the game so the funnel counts one bag rather than a whole blitz.
+**Use 12.** The opener is exactly ten locks -- six stage-1 setup then four
+stage-2 completion -- and ``route_complete`` is charged on the decision AFTER the
+board goes empty, so twelve is the smallest window that observes the whole
+thing. Truncation is faithful: ``evaluate_recovery_seed`` tests the limit at the
+top of its loop, before ``policy.choose``, and nothing in the policy sees it, so
+decisions 1..N are the ones a full game makes. Verified at N=25, where the route
+counters do not move on either a completing seed or a stage-2-gap seed.
 
 ``--seeds K`` sweeps K deterministic pseudo-random seeds instead of the listed
 ones and prints a per-seed line plus an aggregate summary.
@@ -75,12 +81,16 @@ def _pop(argv, flag):
 
 
 def _pop_value(argv, flag, cast):
-    if flag in argv:
-        i = argv.index(flag)
-        value = cast(argv[i + 1])
-        del argv[i : i + 2]
-        return value
-    return None
+    if flag not in argv:
+        return None
+    i = argv.index(flag)
+    if i + 1 >= len(argv):
+        # A trailing flag would otherwise die on an IndexError deep in argv
+        # slicing, several hours into a detached sweep whose log says nothing.
+        raise SystemExit(f"{flag} needs a value")
+    value = cast(argv[i + 1])
+    del argv[i : i + 2]
+    return value
 
 
 def main(argv):
@@ -141,10 +151,23 @@ def main(argv):
     if n > 1:
         print()
         print(f"=== {n} seeds ===")
+        print(f"summed funnel: {dict(sorted(totals.items()))}")
+        # The gate, not a caveat. A defective route -- unkeyed, or with no
+        # targets -- is dropped before either miss bucket is charged, so a
+        # malformed library makes every coverage rate below read a FALSE ZERO,
+        # which is worse than reading high. Refuse to print the rates at all
+        # rather than print numbers a reader would reasonably trust.
+        defective = totals.get("route_miss_defective", 0)
+        if defective:
+            print()
+            print(f"!! route_miss_defective = {defective}: the library is malformed.")
+            print("!! No coverage rate is computable from this run. Rates suppressed.")
+            print("!! Note the count is (defective entries) x (lookups that saw them),")
+            print("!! so it is a yes/no signal -- one bad entry can score in the dozens.")
+            return 1
         print(f"seeds with route_commit>0:   {committed}/{n} = {committed / n:.1%}")
         print(f"seeds with route_complete>0: {completed}/{n} = {completed / n:.1%}")
         print(f"seeds with pc_count>0:       {cleared}/{n} = {cleared / n:.1%}")
-        print(f"summed funnel: {dict(sorted(totals.items()))}")
     return 0
 
 
