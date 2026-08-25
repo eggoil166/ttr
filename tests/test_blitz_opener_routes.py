@@ -26,6 +26,7 @@ from ttr.agent.blitz.patterns import (
 )
 from ttr.agent.blitz.recovery import (
     RecoveryConfig,
+    _visible_grid,
     RecoveryPolicy,
     _CommitmentState,
     _board_is_pc_able,
@@ -43,6 +44,9 @@ from ttr.agent.blitz.route_exec import (
     target_from_lock,
     validate_routes,
 )
+from ttr.agent.blitz.pc_feasibility import pc_feasible
+from ttr.agent.blitz.value_eval import covered_cells
+from ttr.agent.heuristic import max_height
 from ttr.agent.input_planner import cached_legal_locks, legal_locks
 from ttr.board import BOARD_COLS, BOARD_ROWS, Board, SpinKind
 from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
@@ -1722,3 +1726,62 @@ class SweepSetupRoutesTest(unittest.TestCase):
         # go on to solve completions against whatever it had.
         with self.assertRaises(RouteValidationError):
             _sweep_setup_routes(STANDARD_PCO_HOLD_I, "standard", ("ISZLOTJ",))
+
+
+class ResiduePcGateTest(unittest.TestCase):
+    """What the runtime's PC-able gate has to allow for stage 2 to fire at all.
+
+    The completion library is only ever consulted when
+    ``_board_is_pc_able(board, config)`` is true at the residue. That gate is a
+    property of RecoveryConfig, not of the library, so the two can be correct
+    separately and still do nothing together -- and they currently do: the
+    default rejects the residue and the lookup never runs, charging no miss
+    counter on the way past, so a wired-up library reads exactly like a stage
+    that was never enabled.
+    """
+
+    def _residues(self):
+        return (
+            ("standard", residue_board(_PCO_BAG_ORDER)),
+            (
+                "mirrored",
+                residue_board(_MIRRORED_BAG_ORDER, pattern=MIRRORED_PCO_HOLD_I),
+            ),
+        )
+
+    def test_the_residue_has_exactly_one_covered_cell(self) -> None:
+        # The PCO pocket: the cell under the S at (39, 3), mirrored at (39, 6).
+        # It is the whole reason the default gate rejects this board.
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                grid = _visible_grid(residue, RecoveryConfig())
+                self.assertEqual(covered_cells(grid), 1)
+
+    def test_the_gate_admits_the_residue_only_above_the_default(self) -> None:
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                self.assertEqual(RecoveryConfig().pc_trigger_max_covered, 0)
+                self.assertFalse(_board_is_pc_able(residue, RecoveryConfig()))
+                self.assertTrue(
+                    _board_is_pc_able(
+                        residue, RecoveryConfig(pc_trigger_max_covered=1)
+                    )
+                )
+
+    def test_nothing_else_in_the_gate_rejects_the_residue(self) -> None:
+        # Height and piece count both pass, so raising the covered-cell budget
+        # is the only change stage 2 needs -- worth pinning, because a second
+        # blocker would make that fix look like it had done nothing.
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                config = RecoveryConfig()
+                grid = _visible_grid(residue, config)
+                self.assertLessEqual(max_height(grid), config.pc_trigger_height)
+                self.assertTrue(
+                    pc_feasible(
+                        sum(1 for row in grid for cell in row if cell),
+                        max_height(grid),
+                        7,  # current + hold + five preview
+                        config.pc_feasibility_mode,
+                    )
+                )
