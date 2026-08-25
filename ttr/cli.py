@@ -356,6 +356,125 @@ def _parse_blitz_benchmark_seeds(value: str | None) -> tuple[int, ...]:
     return tuple(seeds)
 
 
+def _recovery_config_from_args(args: argparse.Namespace):
+    """The RecoveryConfig a --blitz-recovery-benchmark run uses.
+
+    With no flags this must be ``RecoveryConfig()`` exactly. That is not a
+    stylistic preference: every recorded recovery baseline -- the 845,188 /
+    785,786 pair on seeds 255808013 / 686087737, and the fingerprint
+    ``probe_default_regression.py`` compares against ``ec9645d`` -- was measured
+    on the bare default, and a CLI whose "no flags" run quietly differed from it
+    would make all of them unreproducible from the command line.
+
+    That is also why ``--arr/--das/--dcd/--sdf/--keypress-frames`` are NOT
+    threaded in here. Those flags default to das=4.6 while RecoveryConfig
+    defaults to ``DEFAULT_HANDLING`` at das=10, so forwarding them would move
+    every recovery number this command prints, by default, while looking like a
+    configuration nobody touched. The recovery agent runs at its own handling
+    profile until it is given a flag of its own.
+    """
+    from .agent.blitz.opener_routes import load_opener_route_libraries
+    from .agent.blitz.recovery import RecoveryConfig
+
+    opener_library = completion_library = None
+    if (
+        args.blitz_opener_routes
+        or args.blitz_opener_route_json
+        or args.blitz_completion_route_json
+    ):
+        opener_library, completion_library = load_opener_route_libraries(
+            args.blitz_opener_route_json,
+            args.blitz_completion_route_json,
+        )
+    return RecoveryConfig(
+        allow_hold=not args.no_hold,
+        opener_route_library=opener_library,
+        completion_route_library=completion_library,
+    )
+
+
+def benchmark_recovery_seeds(args: argparse.Namespace) -> int:
+    """Run the recovery-setup agent over seeds, optionally with the PCO opener.
+
+    The recovery agent had no command-line entry point at all before this, so
+    the committed opener route libraries could be switched on only by editing a
+    script. ``--blitz-opener-routes`` is that switch, and it is off unless it is
+    asked for.
+    """
+    from .agent.blitz import random_blitz_seeds
+    from .agent.blitz.benchmark import format_recovery_report, run_recovery_benchmark
+
+    config = _recovery_config_from_args(args)
+    routes_on = config.opener_route_library is not None
+    if routes_on and not config.allow_hold:
+        # Both stages hold the I on piece 1. Under --no-hold the setup routes
+        # that use hold die at their first target, and the hold-free ones run
+        # six pieces onto a residue no completion is keyed to, so the opener is
+        # not merely inert -- it is worse than off. Say so, rather than let the
+        # run report a flat zero that reads like a coverage result.
+        print(
+            "warning: --blitz-opener-routes with --no-hold. Both committed "
+            "libraries hold the I on piece 1; with hold disabled no route can "
+            "complete and stage 1 spends pieces for nothing.",
+            file=sys.stderr,
+        )
+
+    seeds = _parse_blitz_benchmark_seeds(args.blitz_recovery_seeds)
+    if not seeds:
+        seeds = random_blitz_seeds(
+            args.blitz_recovery_benchmark,
+            rng_seed=args.blitz_benchmark_rng_seed,
+        )
+    if not seeds:
+        print(
+            "error: --blitz-recovery-benchmark needs a positive count, "
+            "or pass --blitz-recovery-seeds",
+            file=sys.stderr,
+        )
+        return 2
+
+    def progress(index: int, total: int, evaluation) -> None:
+        if not args.blitz_recovery_progress:
+            return
+        print(
+            f"[{index}/{total}] seed={evaluation.seed} "
+            f"score={evaluation.score} pc={evaluation.pc_count} "
+            f"streak={evaluation.longest_pc_streak} "
+            f"pieces={evaluation.pieces_placed} "
+            f"wall={evaluation.wall_seconds:.0f}s"
+        )
+        sys.stdout.flush()
+
+    summary = run_recovery_benchmark(
+        seeds,
+        config=config,
+        queue_len=args.queue_len,
+        no_szo=args.blitz_no_szo,
+        max_pieces=args.blitz_recovery_max_pieces,
+        progress=progress,
+    )
+    hold = "off" if args.no_hold else "on"
+    print(
+        f"Recovery benchmark seeds={summary.seed_count}  hold={hold}  "
+        f"no-szo={int(args.blitz_no_szo)}  "
+        f"rng-seed={args.blitz_benchmark_rng_seed}  "
+        f"max-pieces={args.blitz_recovery_max_pieces}  "
+        f"opener-routes={int(routes_on)}"
+    )
+    print(format_recovery_report(summary))
+    # Summed across seeds, so recovery.py's counter caveats apply verbatim:
+    # route_miss_unresolvable / _defective / _gated are yes/no signals rather
+    # than populations, and route_miss_setup is charged at every empty board
+    # rather than once per opener -- it is 1 on seeds whose opener SUCCEEDED.
+    funnel: dict[str, int] = {}
+    for evaluation in summary.evaluations:
+        for key, value in evaluation.pc_funnel:
+            funnel[key] = funnel.get(key, 0) + value
+    if funnel:
+        print(f"PC funnel (summed) {dict(sorted(funnel.items()))}")
+    return 0 if summary.seed_count else 1
+
+
 def rank_blitz_rust_pc_boundary(args: argparse.Namespace) -> int:
     from .agent.blitz import DEFAULT_RUST_PC_SIGNATURES, rank_rust_pc_boundary
 
@@ -2950,6 +3069,56 @@ def parse_args() -> argparse.Namespace:
         help="max-score target threshold counted in BLITZ benchmark output",
     )
     parser.add_argument(
+        "--blitz-recovery-benchmark",
+        type=int,
+        default=0,
+        help=(
+            "run the RECOVERY-setup agent (RecoveryPolicy, not the value layer) "
+            "across this many deterministic random seeds"
+        ),
+    )
+    parser.add_argument(
+        "--blitz-recovery-seeds",
+        help="explicit comma-separated recovery seeds or inclusive ranges like 1..10",
+    )
+    parser.add_argument(
+        "--blitz-recovery-max-pieces",
+        type=int,
+        default=1_600,
+        help=(
+            "truncate each recovery game after this many locks; use 12 to isolate "
+            "the committed opener from the rest of the game"
+        ),
+    )
+    parser.add_argument(
+        "--blitz-recovery-progress",
+        action="store_true",
+        help="print one progress line per evaluated recovery seed",
+    )
+    parser.add_argument(
+        "--blitz-opener-routes",
+        action="store_true",
+        help=(
+            "load the committed PCO opener/completion route libraries from "
+            "data/blitz and commit a pre-computed route at the empty board. "
+            "OFF by default; without it the recovery policy is unchanged"
+        ),
+    )
+    parser.add_argument(
+        "--blitz-opener-route-json",
+        help=(
+            "stage-1 setup route library path; implies --blitz-opener-routes. "
+            "Defaults to data/blitz/pco_setup_routes.json"
+        ),
+    )
+    parser.add_argument(
+        "--blitz-completion-route-json",
+        help=(
+            "stage-2 completion route library path; implies --blitz-opener-routes. "
+            "Defaults to data/blitz/pco_completion_routes.json"
+        ),
+    )
+    parser.add_argument(
         "--blitz-rust-pc-rank",
         help=(
             "rank PC first moves for a visible empty boundary using the Rust core; "
@@ -4167,6 +4336,8 @@ def main() -> int:
         return rank_blitz_rust_pc_boundary(args)
     if args.blitz_benchmark > 0 or args.blitz_benchmark_seeds:
         return benchmark_blitz_seeds(args)
+    if args.blitz_recovery_benchmark > 0 or args.blitz_recovery_seeds:
+        return benchmark_recovery_seeds(args)
     if args.blitz_oracle_chain:
         return run_blitz_oracle_chain(args)
     if args.blitz_rust_bridge_sweep > 0 or args.blitz_rust_bridge_sweep_seeds:

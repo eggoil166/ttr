@@ -8,7 +8,10 @@ Prints score / pc_count / longest_streak / source_counts / pc_funnel per seed so
 we can read whether re-entry fires and where the funnel collapses.
 
 ``--routes`` loads the committed PCO opener/completion libraries into the config.
-The JSON is ~18 MB, so it is loaded once and shared across every seed.
+The JSON is ~18 MB, so it is loaded once and shared across every seed. The same
+libraries are reachable from the shipped CLI as
+``py -3 main.py --blitz-recovery-benchmark N --blitz-opener-routes``; this probe
+exists for the funnel read-out, not because it is the only way in.
 
 ``--max-pieces N`` truncates each game after N locks, isolating the OPENER from
 the rest of the game so the funnel counts one bag rather than a whole blitz.
@@ -58,14 +61,16 @@ SWEEP_RNG_SEED = 20260825
 
 
 def route_libraries():
-    """The committed PCO libraries, loaded once."""
-    from build_opener_routes import COMPLETION_PATH, SETUP_PATH
-    from ttr.agent.blitz.patterns import PcTransitionLibrary, load_pc_routes_json
+    """The committed PCO libraries, loaded once.
 
-    return (
-        PcTransitionLibrary(load_pc_routes_json(SETUP_PATH)),
-        PcTransitionLibrary(load_pc_routes_json(COMPLETION_PATH)),
-    )
+    Delegates to the package loader rather than reaching into the generator for
+    the paths. ``--blitz-opener-routes`` on the CLI goes through the same
+    function, so this probe and the production switch cannot end up loading
+    different files.
+    """
+    from ttr.agent.blitz.opener_routes import load_opener_route_libraries
+
+    return load_opener_route_libraries()
 
 
 def sweep_seeds(count):

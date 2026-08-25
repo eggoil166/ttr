@@ -61,6 +61,11 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from ttr.agent.blitz.opener_routes import (
+    OPENER_COMPLETION_ROUTE_PATH,
+    OPENER_ROUTE_COVERAGE_PATH,
+    OPENER_SETUP_ROUTE_PATH,
+)
 from ttr.agent.blitz.patterns import (
     MIRRORED_PCO_HOLD_I,
     STANDARD_PCO_HOLD_I,
@@ -128,9 +133,13 @@ _PIECE_MIRROR = {"I": "I", "O": "O", "T": "T", "S": "Z", "Z": "S", "J": "L", "L"
 # across orderings anyway: the queue is part of its key.
 _CACHE_CLEAR_INTERVAL = 200
 
-SETUP_PATH = Path("data/blitz/pco_setup_routes.json")
-COMPLETION_PATH = Path("data/blitz/pco_completion_routes.json")
-COVERAGE_PATH = Path("data/blitz/pco_route_coverage.json")
+# Re-exported from the package rather than restated here: the play path has to
+# find these files without importing a build script, so the package owns them
+# and this generator borrows. Two literals would be two places to edit and only
+# the sweep would notice the drift -- three hours later, at the write.
+SETUP_PATH = OPENER_SETUP_ROUTE_PATH
+COMPLETION_PATH = OPENER_COMPLETION_ROUTE_PATH
+COVERAGE_PATH = OPENER_ROUTE_COVERAGE_PATH
 # A truncated run is not the library. It goes here instead, so the committed
 # files survive it and the two can be diffed rather than confused.
 _SMOKE_SUFFIX = ".smoke.json"

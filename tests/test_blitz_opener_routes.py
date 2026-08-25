@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +36,7 @@ from ttr.agent.blitz.patterns import (
     _route_observation,
     board_matches_pattern,
     load_pc_routes_json,
+    save_pc_routes_json,
     pc_target_from_data,
     pc_target_to_data,
 )
@@ -64,7 +66,28 @@ from ttr.agent.blitz.value_eval import covered_cells
 from ttr.agent.heuristic import max_height
 from ttr.agent.input_planner import cached_legal_locks, legal_locks
 from ttr.board import BOARD_COLS, BOARD_ROWS, Board, SpinKind
-from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
+import ttr.cli
+from ttr.agent.blitz.benchmark import RecoveryBenchmarkSummary, random_blitz_seeds
+from ttr.agent.blitz.opener_routes import (
+    OPENER_COMPLETION_ROUTE_PATH,
+    OPENER_ROUTE_COVERAGE_PATH,
+    OPENER_SETUP_ROUTE_PATH,
+    load_opener_route_libraries,
+)
+from ttr.agent.cost import DEFAULT_HANDLING
+from ttr.cli import (
+    _board_from_blitz_rust_boundary,
+    _parse_blitz_rust_boundary,
+    _recovery_config_from_args,
+    benchmark_recovery_seeds,
+    parse_args,
+)
+
+# A summary with no evaluations: enough for the CLI command to format and
+# print, and it keeps the entry-point tests from running real games. Every
+# aggregate on RecoveryBenchmarkSummary guards the empty case, so this is a
+# legal value rather than a mock that merely looks like one.
+_EMPTY_RECOVERY_SUMMARY = RecoveryBenchmarkSummary(())
 
 # Two garbage rows shaped so that one T landing is reachable only by tucking
 # under the col-4 overhang, i.e. only when soft drops are enumerated.
@@ -2429,6 +2452,7 @@ class HoldFreeSetupRouteDefectTest(unittest.TestCase):
             {o: by_ordering[o] for o in stranded if by_ordering[o] > 1}, {}
         )
 
+
 # A bag-1 ordering the standard assignment realises whose *first* DFS solution
 # places the six pattern pieces in arrival order and therefore never picks the
 # I up. One of the 41 the pre-fix generator stranded; it also admits a
@@ -2516,3 +2540,201 @@ class SetupRouteHoldRequirementTest(unittest.TestCase):
         self.assertIsNone(build_setup_route("ISZLOTJ"))
         self.assertIsNone(build_setup_route("ISZLOTJ", require_hold=None))
 
+
+class OpenerRouteLibraryLoaderTest(unittest.TestCase):
+    """``ttr.agent.blitz.opener_routes`` -- the play-time half of the libraries.
+
+    The generator writes them; this is where anything that plays finds them.
+    Before it existed the only loader lived in ``probe_pc_funnel.py`` and read
+    the paths out of the build script, so nothing shipping could switch the
+    opener on without importing a generator.
+    """
+
+    def test_the_generator_writes_where_the_play_path_reads(self) -> None:
+        # One set of literals, not two. If these ever diverge the sweep writes
+        # a library nothing loads, and the only symptom is a silent coverage
+        # zero three hours after the run started.
+        self.assertIs(SETUP_PATH, OPENER_SETUP_ROUTE_PATH)
+        self.assertIs(COMPLETION_PATH, OPENER_COMPLETION_ROUTE_PATH)
+        self.assertIs(COVERAGE_PATH, OPENER_ROUTE_COVERAGE_PATH)
+
+    def test_loads_both_committed_libraries(self) -> None:
+        setup, completion = load_opener_route_libraries()
+        self.assertIsInstance(setup, PcTransitionLibrary)
+        self.assertIsInstance(completion, PcTransitionLibrary)
+        self.assertEqual(len(setup.routes), len(load_pc_routes_json(SETUP_PATH)))
+        self.assertEqual(
+            len(completion.routes), len(load_pc_routes_json(COMPLETION_PATH))
+        )
+        self.assertTrue(setup.routes)
+        self.assertTrue(completion.routes)
+
+    def test_explicit_paths_are_used_instead_of_the_committed_ones(self) -> None:
+        # Kills a loader that accepts the arguments and ignores them -- which
+        # would look correct on every call that passes no paths, i.e. all of
+        # them until someone actually needs an override.
+        route = build_setup_route(_PCO_BAG_ORDER)
+        with tempfile.TemporaryDirectory() as directory:
+            elsewhere = Path(directory) / "one_route.json"
+            save_pc_routes_json((route,), elsewhere)
+            setup, completion = load_opener_route_libraries(elsewhere, elsewhere)
+        self.assertEqual(len(setup.routes), 1)
+        self.assertEqual(len(completion.routes), 1)
+        self.assertEqual(setup.routes[0].name, route.name)
+
+    def test_one_path_can_be_overridden_without_the_other(self) -> None:
+        route = build_setup_route(_PCO_BAG_ORDER)
+        with tempfile.TemporaryDirectory() as directory:
+            elsewhere = Path(directory) / "one_route.json"
+            save_pc_routes_json((route,), elsewhere)
+            setup, completion = load_opener_route_libraries(setup_path=elsewhere)
+        self.assertEqual(len(setup.routes), 1)
+        self.assertEqual(
+            len(completion.routes), len(load_pc_routes_json(COMPLETION_PATH))
+        )
+
+
+def _cli_args(*argv: str):
+    """``ttr.cli.parse_args()`` for a command line, without touching argv."""
+    with mock.patch.object(sys, "argv", ["ttr", *argv]):
+        return parse_args()
+
+
+class RecoveryCliEntryPointTest(unittest.TestCase):
+    """``--blitz-recovery-benchmark`` and the ``--blitz-opener-routes`` switch.
+
+    The recovery agent had no command line at all before this: ``RecoveryConfig``
+    was constructed only inside ``benchmark.py`` and a handful of probe scripts,
+    so the committed opener could be turned on only by editing code. These pin
+    the switch and, more importantly, pin that it stays OFF.
+    """
+
+    def test_the_opener_is_off_without_the_flag(self) -> None:
+        config = _recovery_config_from_args(_cli_args("--blitz-recovery-benchmark", "1"))
+        self.assertIsNone(config.opener_route_library)
+        self.assertIsNone(config.completion_route_library)
+
+    def test_a_flagless_config_is_exactly_the_default_recovery_config(self) -> None:
+        # The hard gate, as a test rather than as a procedure someone remembers
+        # to run. Every recorded recovery baseline -- 845,188 and 785,786, and
+        # probe_default_regression.py's fingerprint against ec9645d -- was
+        # measured on RecoveryConfig(). A CLI whose no-flag run differed in ANY
+        # field would make all of them unreproducible from the command line,
+        # and the difference would not show up as an error anywhere.
+        self.assertEqual(
+            _recovery_config_from_args(_cli_args("--blitz-recovery-benchmark", "1")),
+            RecoveryConfig(),
+        )
+
+    def test_the_handling_flags_are_deliberately_not_threaded_in(self) -> None:
+        # --das defaults to 4.6 in this CLI and to 10 in DEFAULT_HANDLING, so
+        # forwarding the handling flags would silently move every recovery
+        # number on a run that passed no flags at all. Pinned so that "wire the
+        # handling up, it is obviously an oversight" cannot land without
+        # someone reading why it is not.
+        args = _cli_args("--blitz-recovery-benchmark", "1", "--das", "9.5")
+        self.assertEqual(_recovery_config_from_args(args).handling, DEFAULT_HANDLING)
+        self.assertNotEqual(args.das, DEFAULT_HANDLING.das)
+
+    def test_the_flag_loads_both_committed_libraries(self) -> None:
+        config = _recovery_config_from_args(
+            _cli_args("--blitz-recovery-benchmark", "1", "--blitz-opener-routes")
+        )
+        self.assertIsNotNone(config.opener_route_library)
+        self.assertIsNotNone(config.completion_route_library)
+        self.assertEqual(
+            len(config.opener_route_library.routes),
+            len(load_pc_routes_json(SETUP_PATH)),
+        )
+        self.assertEqual(
+            len(config.completion_route_library.routes),
+            len(load_pc_routes_json(COMPLETION_PATH)),
+        )
+
+    def test_either_path_override_implies_the_switch(self) -> None:
+        # Passing a library path and getting no library would be the worst kind
+        # of quiet: the run reports zero coverage and the operator concludes the
+        # library is bad rather than that the flag did nothing.
+        route = build_setup_route(_PCO_BAG_ORDER)
+        with tempfile.TemporaryDirectory() as directory:
+            elsewhere = Path(directory) / "one_route.json"
+            save_pc_routes_json((route,), elsewhere)
+            for flag in ("--blitz-opener-route-json", "--blitz-completion-route-json"):
+                with self.subTest(flag=flag):
+                    config = _recovery_config_from_args(
+                        _cli_args("--blitz-recovery-benchmark", "1", flag, str(elsewhere))
+                    )
+                    self.assertIsNotNone(config.opener_route_library)
+                    self.assertIsNotNone(config.completion_route_library)
+
+    def test_no_hold_disables_hold_and_warns_that_the_opener_cannot_complete(
+        self,
+    ) -> None:
+        args = _cli_args(
+            "--blitz-recovery-seeds", "1", "--blitz-opener-routes", "--no-hold"
+        )
+        self.assertFalse(_recovery_config_from_args(args).allow_hold)
+        stderr = io.StringIO()
+        with mock.patch(
+            "ttr.agent.blitz.benchmark.run_recovery_benchmark"
+        ) as benchmark, contextlib.redirect_stderr(
+            stderr
+        ), contextlib.redirect_stdout(io.StringIO()):
+            benchmark.return_value = _EMPTY_RECOVERY_SUMMARY
+            benchmark_recovery_seeds(args)
+        self.assertIn("--no-hold", stderr.getvalue())
+
+    def test_the_command_runs_the_seeds_it_was_given_with_the_config_it_built(
+        self,
+    ) -> None:
+        # End-to-end wiring without a real game: the point is that the libraries
+        # reach run_recovery_benchmark, which is the one thing a config built
+        # correctly and then dropped on the floor would still pass.
+        args = _cli_args(
+            "--blitz-recovery-seeds", "11,22", "--blitz-opener-routes",
+            "--blitz-recovery-max-pieces", "12",
+        )
+        with mock.patch(
+            "ttr.agent.blitz.benchmark.run_recovery_benchmark"
+        ) as benchmark, contextlib.redirect_stdout(io.StringIO()):
+            benchmark.return_value = _EMPTY_RECOVERY_SUMMARY
+            self.assertEqual(benchmark_recovery_seeds(args), 1)
+        seeds, = benchmark.call_args.args
+        self.assertEqual(seeds, (11, 22))
+        self.assertEqual(benchmark.call_args.kwargs["max_pieces"], 12)
+        config = benchmark.call_args.kwargs["config"]
+        self.assertIsNotNone(config.opener_route_library)
+        self.assertIsNotNone(config.completion_route_library)
+
+    def test_a_seed_count_draws_deterministic_seeds(self) -> None:
+        args = _cli_args("--blitz-recovery-benchmark", "3")
+        with mock.patch(
+            "ttr.agent.blitz.benchmark.run_recovery_benchmark"
+        ) as benchmark, contextlib.redirect_stdout(io.StringIO()):
+            benchmark.return_value = _EMPTY_RECOVERY_SUMMARY
+            benchmark_recovery_seeds(args)
+        seeds, = benchmark.call_args.args
+        self.assertEqual(len(seeds), 3)
+        self.assertEqual(seeds, random_blitz_seeds(3, rng_seed=args.blitz_benchmark_rng_seed))
+
+    def test_main_dispatches_to_the_recovery_benchmark(self) -> None:
+        # The flag existing and the flag being reachable are different facts.
+        for argv in (
+            ("--blitz-recovery-benchmark", "1"),
+            ("--blitz-recovery-seeds", "12345"),
+        ):
+            with self.subTest(argv=argv):
+                with mock.patch.object(
+                    ttr.cli, "benchmark_recovery_seeds", return_value=0
+                ) as command, mock.patch.object(sys, "argv", ["ttr", *argv]):
+                    self.assertEqual(ttr.cli.main(), 0)
+                command.assert_called_once()
+
+    def test_main_does_not_dispatch_to_it_without_those_flags(self) -> None:
+        with mock.patch.object(
+            ttr.cli, "benchmark_recovery_seeds", return_value=0
+        ) as command, mock.patch.object(sys, "argv", ["ttr"]), contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            ttr.cli.main()
+        command.assert_not_called()
