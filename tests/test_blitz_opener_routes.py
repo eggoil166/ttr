@@ -2717,6 +2717,16 @@ class RecoveryCliEntryPointTest(unittest.TestCase):
         self.assertEqual(len(seeds), 3)
         self.assertEqual(seeds, random_blitz_seeds(3, rng_seed=args.blitz_benchmark_rng_seed))
 
+    def test_a_seed_list_that_parses_to_nothing_is_refused(self) -> None:
+        # "--blitz-recovery-seeds ,," is truthy enough to dispatch and parses to
+        # no seeds. Without the guard run_recovery_benchmark would be handed an
+        # empty tuple and the command would print a report of nothing and exit 0.
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = benchmark_recovery_seeds(_cli_args("--blitz-recovery-seeds", ",,"))
+        self.assertEqual(code, 2)
+        self.assertIn("--blitz-recovery-seeds", stderr.getvalue())
+
     def test_main_dispatches_to_the_recovery_benchmark(self) -> None:
         # The flag existing and the flag being reachable are different facts.
         for argv in (
