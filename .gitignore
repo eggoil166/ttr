@@ -6,3 +6,5 @@ ttr/agent/blitz/pc_core/target/
 *.out.txt
 *.progress.txt
 *.err.txt
+# Truncated --bag1-limit output from build_opener_routes.py; never the library
+*.smoke.json

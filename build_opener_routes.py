@@ -3,14 +3,20 @@
 Run once; the JSON output is committed to git and loaded at play time. This
 script is never invoked during play.
 
-    py -3 build_opener_routes.py                # the real sweep, ~2 hours
-    py -3 build_opener_routes.py --bag1-limit 60  # smoke run, minutes
+    py -3 build_opener_routes.py                  # the real sweep, ~2.5 hours
+    py -3 build_opener_routes.py --bag1-limit 60  # smoke run, ~2 minutes
 
 The sweep is long and memory-hungry (``cached_legal_locks`` retains whole
-boards), so run it backgrounded and expect the cache to be dropped every few
-hundred orderings. ``--bag1-limit`` truncates the bag-1 sweep for a smoke run
-and is recorded in the coverage JSON, so a truncated run cannot be mistaken for
-a full one.
+boards), so run it backgrounded -- and detached, not merely in the shell's
+background, since a harness that kills its own child processes will kill this
+one an hour in. The lock cache is dropped every few hundred orderings.
+
+``--bag1-limit`` truncates BOTH stages, and writes to ``*.smoke.json`` beside
+the committed files rather than over them. Both halves matter. Truncating only
+stage 1 would leave the documented smoke run sweeping all 5040 bag-2 orderings
+twice -- over an hour, not minutes -- and writing to the canonical paths would
+replace a committed 17.9 MB library with a truncation, quietly, at exactly the
+moment someone reaches for a quick check after a long run died.
 
 Two libraries come out of this, both committed:
 
@@ -106,6 +112,9 @@ _CACHE_CLEAR_INTERVAL = 200
 SETUP_PATH = Path("data/blitz/pco_setup_routes.json")
 COMPLETION_PATH = Path("data/blitz/pco_completion_routes.json")
 COVERAGE_PATH = Path("data/blitz/pco_route_coverage.json")
+# A truncated run is not the library. It goes here instead, so the committed
+# files survive it and the two can be diffed rather than confused.
+_SMOKE_SUFFIX = ".smoke.json"
 
 
 def added_cells(
@@ -168,11 +177,13 @@ def build_setup_route(
     )
     # A route with no start observation is filed under PcTransitionLibrary's
     # ``_unkeyed`` bucket and returned for every lookup, so it would be
-    # committed against bags it was never built for. ``_route_observation``
-    # always builds one, so this asserts the invariant on the emitted route
-    # rather than on the call that produced it -- checking the call would be a
-    # tautology, and checking it after the DFS would skip every miss.
-    assert route.start_observation is not None, f"unkeyed setup route for {bag_order!r}"
+    # committed against bags it was never built for. Checked on the emitted
+    # route rather than on the call that produced it -- checking the call would
+    # be a tautology, and checking it after the DFS would skip every miss.
+    # Raised, not asserted: ``python -O`` strips assert, and this invariant has
+    # to hold in every run that writes a library, not only in debug ones.
+    if route.start_observation is None:
+        raise RouteValidationError(f"unkeyed setup route for {bag_order!r}")
     return route
 
 
@@ -212,20 +223,30 @@ def residue_mask(board: Board) -> int:
     return mask
 
 
-def completion_start_board(residue: Board, bag2: str) -> Board:
+def completion_start_board(
+    residue: Board,
+    bag2: str,
+    *,
+    mask: int | None = None,
+) -> Board:
     """``residue``'s grid, with ``bag2`` in the queue and the I still held.
 
     Replaying the six-lock setup once per bag-2 ordering would cost hours for
     nothing: the ordering cannot change the grid, only what is queued behind
     it. This rebuilds the same board directly from the mask, and
     ``CompletionStartBoardTest`` pins the two constructions together.
+
+    ``mask`` lets a caller that already has the residue's mask pass it in.
+    Recomputing it here costs a scan of the whole board -- ``_bottom_region_mask``
+    checks every row above the region as well -- and this runs 5040 times per
+    pattern against a residue that never changes.
     """
     return _board_from_blitz_rust_boundary(
         bag2[0],
         "I",
         bag2[1:6],
         _route_observation(residue).next_queue_bag_index,
-        initial_mask=residue_mask(residue),
+        initial_mask=residue_mask(residue) if mask is None else mask,
         mask_lines=_REGION_LINES,
     )
 
@@ -315,7 +336,7 @@ def build_completion_routes(
                 f"{len(routes)} solved, {time.time() - started:.0f}s",
                 flush=True,
             )
-        start = completion_start_board(residue, bag2)
+        start = completion_start_board(residue, bag2, mask=mask)
         prefix = bag2[:_COMPLETION_PREFIX]
         if prefix not in by_prefix:
             targets, bridged = _completion_targets(start, mask, prefix)
@@ -329,7 +350,8 @@ def build_completion_routes(
             targets=targets,
             start_observation=_route_observation(start),
         )
-        assert route.start_observation is not None, f"unkeyed completion for {bag2!r}"
+        if route.start_observation is None:
+            raise RouteValidationError(f"unkeyed completion route for {bag2!r}")
         routes.append(_validated(route, start))
     solved_prefixes = sum(1 for targets in by_prefix.values() if targets is not None)
     coverage = {
@@ -406,22 +428,50 @@ def _mirror_ordering(bag_order: str) -> str:
     return "".join(_PIECE_MIRROR[piece] for piece in bag_order)
 
 
+def _sweep_orderings(bag1_limit: int | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The bag-1 and bag-2 ordering sets one run sweeps.
+
+    Both truncate together. Stage 2's cost is the size of the bag-2 key space,
+    not of the bag-1 sweep, so a limit applied to stage 1 alone still solves and
+    validates all 5040 bag-2 orderings against both residues -- around an hour,
+    for something documented as a two-minute smoke run.
+    """
+    if bag1_limit is None:
+        return _BAG_ORDERINGS, _BAG_ORDERINGS
+    return _BAG_ORDERINGS[:bag1_limit], _BAG_ORDERINGS[:bag1_limit]
+
+
+def _output_paths(bag1_limit: int | None) -> tuple[Path, Path, Path]:
+    """Where this run may write. A truncated run never gets the canonical paths.
+
+    Refusing rather than trusting the ``truncated`` flag in the coverage JSON:
+    that flag lands in a third file, so a truncated setup library sitting at the
+    committed path is indistinguishable from the real one by inspection, and the
+    run that produces it is the one someone reaches for after a long sweep dies.
+    """
+    paths = (SETUP_PATH, COMPLETION_PATH, COVERAGE_PATH)
+    if bag1_limit is None:
+        return paths
+    return tuple(path.with_name(path.stem + _SMOKE_SUFFIX) for path in paths)
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--bag1-limit",
         type=int,
         default=None,
-        help="truncate the bag-1 sweep (smoke runs only; recorded in the coverage JSON)",
+        help=(
+            "truncate BOTH sweeps for a smoke run; output goes to *.smoke.json "
+            "and the committed libraries are left alone"
+        ),
     )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
-    bag1_orderings = _BAG_ORDERINGS
-    if args.bag1_limit is not None:
-        bag1_orderings = bag1_orderings[: args.bag1_limit]
+    bag1_orderings, bag2_orderings = _sweep_orderings(args.bag1_limit)
 
     setup_routes: list[PcRoute] = []
     completion_routes: list[PcRoute] = []
@@ -443,9 +493,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         stage1[pattern_name] = stats
         print(f"stage 1 [{pattern_name}]: {stats}", flush=True)
 
-        print(f"stage 2 [{pattern_name}]: {len(_BAG_ORDERINGS)} bag-2 orderings", flush=True)
+        print(f"stage 2 [{pattern_name}]: {len(bag2_orderings)} bag-2 orderings", flush=True)
         pattern_completions, completion_stats = build_completion_routes(
-            residue, _BAG_ORDERINGS, name=f"pco-completion-{pattern_name}"
+            residue, bag2_orderings, name=f"pco-completion-{pattern_name}"
         )
         completion_routes.extend(pattern_completions)
         stage2[pattern_name] = completion_stats
@@ -493,13 +543,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         "seconds": round(time.time() - started, 1),
     }
 
-    SETUP_PATH.parent.mkdir(parents=True, exist_ok=True)
-    save_pc_routes_json(tuple(setup_routes), SETUP_PATH)
-    save_pc_routes_json(tuple(completion_routes), COMPLETION_PATH)
-    COVERAGE_PATH.write_text(
+    setup_path, completion_path, coverage_path = _output_paths(args.bag1_limit)
+    setup_path.parent.mkdir(parents=True, exist_ok=True)
+    save_pc_routes_json(tuple(setup_routes), setup_path)
+    save_pc_routes_json(tuple(completion_routes), completion_path)
+    coverage_path.write_text(
         json.dumps(coverage, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
     print(json.dumps(coverage, indent=2))
+    if args.bag1_limit is not None:
+        print(
+            f"TRUNCATED RUN -- wrote {setup_path}, {completion_path}, "
+            f"{coverage_path}. The committed libraries are untouched.",
+            flush=True,
+        )
     return 0
 
 

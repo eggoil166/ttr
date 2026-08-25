@@ -3,7 +3,12 @@ from __future__ import annotations
 import unittest
 
 from build_opener_routes import (
+    COMPLETION_PATH,
+    COVERAGE_PATH,
+    SETUP_PATH,
     _BAG2_FILLER,
+    _output_paths,
+    _sweep_orderings,
     _sweep_setup_routes,
     added_cells,
     build_completion_routes,
@@ -113,11 +118,11 @@ def _clearable_board():
 def _a_lock(board):
     """One legal lock on ``board``, chosen without depending on sort order.
 
-    ``_a_lock(board)`` reads whichever lock the enumerator
-    happens to emit first, so a change to the enumeration order -- a different
-    rotation sweep, a new cost tie-break -- would silently re-point every test
-    that used it at a different placement. The landing itself is the stable
-    identity, so pick on that.
+    ``cached_legal_locks(board)[0]``, which this replaces, reads whichever lock
+    the enumerator happens to emit first, so a change to the enumeration order
+    -- a different rotation sweep, a new cost tie-break -- would silently
+    re-point every test that used it at a different placement. The landing
+    itself is the stable identity, so pick on that.
     """
     return min(
         cached_legal_locks(board),
@@ -1244,6 +1249,13 @@ class CompletionHandoffTest(unittest.TestCase):
         # lookup that ran and rejected its candidate also leaves the first 0.
         self.assertEqual(state.funnel.route_miss_completion, 0)
         self.assertEqual(state.funnel.route_miss_unresolvable, 0)
+        # And not a gate refusal either. This board is height 8 with no covered
+        # cells, so the covered-cell budget is not what turned it away -- it is
+        # simply not a residue. route_miss_gated exists to report a residue the
+        # budget refused, and a call site that charged every refusal instead of
+        # that one would be nonzero on most pieces of most games, which is the
+        # whole of its diagnostic value gone.
+        self.assertEqual(state.funnel.route_miss_gated, 0)
         self.assertFalse(state.completion_missed)
 
     def test_the_completion_library_is_not_consulted_at_the_empty_board(self) -> None:
@@ -1582,14 +1594,21 @@ class CompletionStartBoardTest(unittest.TestCase):
         # rather than replaying the six-lock setup 5040 times. That is only
         # sound while the reconstruction is indistinguishable from the replay,
         # in both the grid and the observation the library is keyed on.
-        for bag2 in (_SOLVED_BAG2, "TZSOIJL"):
-            with self.subTest(bag2=bag2):
-                replayed = residue_board(_PCO_BAG_ORDER, bag2=bag2)
-                rebuilt = completion_start_board(replayed, bag2)
-                self.assertEqual(_occupied_cells(rebuilt), _occupied_cells(replayed))
-                self.assertEqual(
-                    _route_observation(rebuilt), _route_observation(replayed)
-                )
+        cases = (
+            (_PCO_BAG_ORDER, STANDARD_PCO_HOLD_I),
+            (_MIRRORED_BAG_ORDER, MIRRORED_PCO_HOLD_I),
+        )
+        for bag1, pattern in cases:
+            for bag2 in (_SOLVED_BAG2, "TZSOIJL"):
+                with self.subTest(bag1=bag1, bag2=bag2):
+                    replayed = residue_board(bag1, pattern=pattern, bag2=bag2)
+                    rebuilt = completion_start_board(replayed, bag2)
+                    self.assertEqual(
+                        _occupied_cells(rebuilt), _occupied_cells(replayed)
+                    )
+                    self.assertEqual(
+                        _route_observation(rebuilt), _route_observation(replayed)
+                    )
 
 
 class BuildCompletionRoutesTest(unittest.TestCase):
@@ -1872,3 +1891,39 @@ class ResiduePcGateTest(unittest.TestCase):
                     state,
                 )
                 self.assertEqual(state.funnel.route_miss_gated, 0)
+
+
+class SmokeRunTest(unittest.TestCase):
+    """A truncated run must be cheap, and must not be able to pass for the real one."""
+
+    def test_a_full_run_writes_the_committed_paths(self) -> None:
+        self.assertEqual(
+            _output_paths(None), (SETUP_PATH, COMPLETION_PATH, COVERAGE_PATH)
+        )
+
+    def test_a_truncated_run_writes_none_of_the_committed_paths(self) -> None:
+        # The coverage JSON's ``truncated`` flag is not enough on its own: it
+        # lands in a third file, so a truncated setup library sitting at the
+        # committed path looks exactly like the real one. The run that produces
+        # it is the one someone reaches for after a long sweep dies, so the
+        # canonical paths are refused outright rather than flagged.
+        paths = _output_paths(60)
+        for path in paths:
+            with self.subTest(path=path.name):
+                self.assertTrue(path.name.endswith(".smoke.json"))
+        self.assertEqual(
+            set(paths) & {SETUP_PATH, COMPLETION_PATH, COVERAGE_PATH}, set()
+        )
+
+    def test_a_full_run_sweeps_every_ordering_at_both_stages(self) -> None:
+        bag1, bag2 = _sweep_orderings(None)
+        self.assertEqual(len(bag1), 5040)
+        self.assertEqual(len(bag2), 5040)
+
+    def test_the_limit_truncates_stage_two_as_well(self) -> None:
+        # Stage 2's cost is the bag-2 key space, not the bag-1 sweep. Limiting
+        # stage 1 alone leaves the documented two-minute smoke run solving and
+        # validating 10080 completions -- about an hour.
+        bag1, bag2 = _sweep_orderings(60)
+        self.assertEqual(len(bag1), 60)
+        self.assertEqual(len(bag2), 60)

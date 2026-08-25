@@ -296,6 +296,7 @@ class PcFunnel:
     # malformed routes charges neither miss bucket, so a broken library makes
     # this read a false zero, which is worse than reading high. Assert
     # route_miss_defective == 0 before computing any rate from this.
+    route_miss_completion: int = 0
     # The stage-2 gate refused the board, so the library was never consulted.
     # Without this the refusal is invisible: the gate short-circuits ahead of
     # _commit_library_route, so neither miss bucket is charged and a complete,
@@ -312,11 +313,15 @@ class PcFunnel:
     # Like route_miss_defective and unlike route_miss_completion this is
     # recharged per piece rather than latched, so the total reads as
     # (pieces the gate refused) and NOT as a count of distinct residues.
-    # Read it yes/no, never as a population. Nonzero means the budget is set
-    # below what the committed library needs; it is never expected in a
-    # correctly configured run.
+    # Read it yes/no, never as a population.
+    #
+    # Nonzero is NOT by itself a misconfiguration. By these semantics any low,
+    # parity-feasible board with more covered cells than the budget charges it
+    # while a completion library is configured, and ordinary mid-game boards
+    # qualify. It is evidence only against a symptom: if setup routes commit
+    # and then never complete, a nonzero count here says the budget refused the
+    # residue rather than the library lacking a route for it.
     route_miss_gated: int = 0
-    route_miss_completion: int = 0
     # Neither a coverage gap nor a replay failure: the library handed back a
     # malformed route -- no start_observation (filed under _unkeyed) or no
     # targets. Within one lookup this counts per defective route rather than
@@ -406,9 +411,13 @@ def _grid_is_low_and_feasible(grid, config: RecoveryConfig) -> bool:
 
 def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
     """Cheap pre-filter: low + clean AND parity/piece-count feasible."""
-    if covered_cells(grid) > config.pc_trigger_max_covered:
-        return False
-    return _grid_is_low_and_feasible(grid, config)
+    # Height and feasibility first: they are arithmetic on numbers already to
+    # hand, where covered_cells walks the grid. A tall board -- the common case
+    # by far -- should not pay for the scan.
+    return (
+        _grid_is_low_and_feasible(grid, config)
+        and covered_cells(grid) <= config.pc_trigger_max_covered
+    )
 
 
 def _board_is_pc_able(board, config: RecoveryConfig) -> bool:
