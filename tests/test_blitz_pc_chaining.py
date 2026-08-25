@@ -251,6 +251,32 @@ class BridgeToPhaseOneTest(unittest.TestCase):
                 self.assertEqual((phase + remaining_in_bag) % BAG_SIZE, 1)
                 self.assertEqual(remaining_in_bag % BAG_SIZE, (1 - phase) % BAG_SIZE)
 
+    def test_every_phase_admits_a_zero_deficit_split_of_a_four_line_pc(self) -> None:
+        """No stage of a chained PC ever has to commit on an unseen piece.
+
+        Bridge to phase 1, and what remains has a whole fresh bag plus the hold
+        behind it: eight certain pieces. Phases 1 and 0 do not fit in one bridge
+        and take the longer one (bridge out the whole current bag), which is
+        still entirely visible. The opener sits at phase 1 with an EMPTY hold and
+        a zero-length bridge, which is the case this does not cover -- and
+        exactly why the opener needs a belief-free two-stage split and the chain
+        does not.
+        """
+        placements = _PC_PLACEMENTS[4]
+        certain_at_phase_one = BAG_SIZE + 1  # a full bag, plus the held piece
+        for phase in range(BAG_SIZE):
+            with self.subTest(phase=phase):
+                short = (1 - phase) % BAG_SIZE
+                options = [short, short + BAG_SIZE]
+                self.assertTrue(
+                    any(
+                        length <= placements
+                        and placements - length <= certain_at_phase_one
+                        for length in options
+                    ),
+                    options,
+                )
+
     def test_a_hold_free_bridge_leaves_the_hold_alone(self) -> None:
         """Measured, not asserted: three no-hold placements from phase 5."""
         board = _board_at("T,O,SILZJ,5")

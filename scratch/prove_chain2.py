@@ -25,8 +25,11 @@ from ttr.agent.blitz.patterns import (
 from ttr.agent.blitz.recovery import (
     RecoveryConfig,
     _CommitmentState,
+    _board_admits_completion_lookup,
     _default_pc_hook,
+    _visible_grid,
 )
+from ttr.agent.blitz.value_eval import covered_cells
 from ttr.agent.blitz.route_exec import board_is_empty, replay_route, target_from_lock
 from ttr.agent.blitz.rust_core import (
     _bottom_region_mask,
@@ -45,10 +48,21 @@ _TOP_ROWS = 2
 
 
 def flat_bridges(board, depth=3):
-    frontier = {(_bottom_region_mask(board, REGION) or 0, board.hold): board}
+    """``{(mask, hold): (board, targets)}`` after ``depth`` no-clear placements.
+
+    The targets are carried along rather than re-derived from ``lock_history``
+    afterwards: history entries are ``(piece, rot, row, col, cleared)`` and say
+    nothing about whether the piece came from hold, so a re-derivation picks an
+    arbitrary provenance and can land the executed bridge on a DIFFERENT hold
+    than the one the completion was solved against. That mismatch is silent --
+    the bridge replays fine and the stage-2 lookup then misses.
+    """
+    frontier = {
+        (_bottom_region_mask(board, REGION) or 0, board.hold): (board, ())
+    }
     for _ in range(depth):
         following = {}
-        for state in frontier.values():
+        for state, targets in frontier.values():
             for lock in cached_legal_locks(
                 state, allow_hold=True, include_soft_drop=True
             ):
@@ -61,7 +75,10 @@ def flat_bridges(board, depth=3):
                     continue
                 key = (mask, lock.board.hold)
                 if key not in following:
-                    following[key] = lock.board
+                    following[key] = (
+                        lock.board,
+                        targets + (target_from_lock(lock),),
+                    )
         frontier = following
     return frontier
 
@@ -109,8 +126,10 @@ def main():
           f"preview={''.join(observation.preview)} "
           f"phase={observation.next_queue_bag_index}")
 
-    candidates = sorted(flat_bridges(landed).items(), key=lambda kv: bumpiness(kv[0]))
-    for (mask, _hold), bridged in [((k[0], k[1]), v) for k, v in candidates][:6]:
+    candidates = sorted(
+        flat_bridges(landed).items(), key=lambda kv: bumpiness(kv[0][0])
+    )
+    for (mask, _hold), (bridged, bridge_targets) in candidates[:6]:
         after = _route_observation(bridged)
         result = solve_rust_pc_boundary(
             current=after.current,
@@ -138,24 +157,6 @@ def main():
             if not board_is_empty(final):
                 continue
 
-            # The bridge's own targets: the last three locks of the
-            # representative board's history, re-derived by replaying from the
-            # landing so each target is a genuine LegalLock.
-            bridge_targets = []
-            state = landed
-            for entry in bridged.lock_history[len(landed.lock_history):]:
-                piece, rot, row, col, cleared = entry
-                match = next(
-                    lock
-                    for lock in cached_legal_locks(
-                        state, allow_hold=True, include_soft_drop=True
-                    )
-                    if (lock.piece, lock.final_rot, lock.final_row,
-                        lock.final_col, lock.lines_cleared) == entry
-                )
-                bridge_targets.append(target_from_lock(match))
-                state = match.board
-
             bridge_route = PcRoute(
                 name=f"chain-bridge-{bag1}",
                 targets=tuple(bridge_targets),
@@ -173,29 +174,45 @@ def main():
             # leaves -- exactly the handoff the opener already uses, and the
             # reason the finish may legitimately depend on pieces that were not
             # visible when the bridge was committed.
-            config = RecoveryConfig(
-                pc_max_locks=1, pc_max_lines=1, pc_tail_limit=1,
-                pc_candidate_limit=1, pc_max_states=1,
-                opener_route_library=PcTransitionLibrary((bridge_route,)),
-                completion_route_library=PcTransitionLibrary((finish_route,)),
-            )
-            commitment = _CommitmentState()
-            board = landed
-            sources = []
-            for _ in range(10):
-                decision = _default_pc_hook(board, config, commitment)
-                if decision is None:
-                    break
-                sources.append(decision.source)
-                board = decision.lock.board
-            all_clear = bool(board.lock_metadata) and board.lock_metadata[-1].all_clear
-
             print()
             print(f"bridge mask={mask} targets={len(bridge_targets)} "
                   f"finish targets={len(locks)}")
-            print(f"runtime sources: {sources}")
-            print(f"second PC completed: {all_clear and board_is_empty(board)}")
-            print(f"funnel: {dict(commitment.funnel)}")
+            for budget in (RecoveryConfig().completion_trigger_max_covered, 8):
+                config = RecoveryConfig(
+                    pc_max_locks=1, pc_max_lines=1, pc_tail_limit=1,
+                    pc_candidate_limit=1, pc_max_states=1,
+                    completion_trigger_max_covered=budget,
+                    opener_route_library=PcTransitionLibrary((bridge_route,)),
+                    completion_route_library=PcTransitionLibrary((finish_route,)),
+                )
+                commitment = _CommitmentState()
+                board = landed
+                sources = []
+                residue_seen = [bridged]
+                for step in range(10):
+                    decision = _default_pc_hook(board, config, commitment)
+                    if decision is None:
+                        break
+                    sources.append(decision.source)
+                    board = decision.lock.board
+                    if step == len(bridge_targets) - 1:
+                        residue_seen[0] = board
+                all_clear = (
+                    bool(board.lock_metadata) and board.lock_metadata[-1].all_clear
+                )
+                admit, gated = _board_admits_completion_lookup(
+                    residue_seen[0], config
+                )
+                print()
+                print(f"  completion_trigger_max_covered={budget}")
+                print(f"  runtime sources: {sources}")
+                print(f"  SECOND PC COMPLETED: "
+                      f"{all_clear and board_is_empty(board)}")
+                print(f"  gate: admit={admit} gated={gated} covered="
+                      f"{covered_cells(_visible_grid(residue_seen[0], config))}")
+                print(f"  funnel: {dict(commitment.funnel.items())}")
+            print(f"residue observation: {_route_observation(residue_seen[0])}")
+            print(f"finish keyed at:     {after}")
             print()
             print(json.dumps(
                 {"routes": [pc_route_to_data(bridge_route),

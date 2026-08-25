@@ -3,14 +3,18 @@
 > **For the next agent.** This is the follow-on to
 > `2026-08-25-blitz-committed-opener-route-outcome.md` (one PC on 32% of bags,
 > deterministically) and it answers the question that handoff left open: what it
-> takes to make PCs *recur*. Branch `blitz-pc-chaining`, off `blitz-family-graph`.
-> Tests: `py -3 -m unittest`, NOT pytest. Never push or merge.
+> takes to make PCs *recur*. Branch `pc-chaining-investigation`, off
+> `blitz-family-graph` at `0551372`, in the worktree
+> `C:/Users/danie/ttr/.worktrees/pc-chaining`. Tests: `py -3 -m unittest`, NOT
+> pytest. Never push or merge.
 >
-> **Worktree note.** The harness provisioned a worktree of the wrong repository
-> (`goodshit`, which is `ttrvs` — a different codebase). This work was done in a
-> worktree of `ttr` created at `C:/Users/danie/ttr-wt-pcchain` on a new branch
-> `blitz-pc-chaining`. The main checkout at `C:/Users/danie/ttr` was read only
-> and its working tree is untouched.
+> **Provenance of the measurements.** They were taken against
+> `blitz-family-graph` at `9196578` -- the committed opener libraries exactly as
+> the outcome handoff describes them. `0551372` adds four commits and none of
+> them touch `data/`, including `c10de01`, the stranded-route generator fix
+> whose regeneration sweep had not landed when these numbers were taken. That
+> fix changes *which* bag-1 orderings key, not the phase arithmetic and not the
+> landing node, so nothing here needs re-measuring because of it.
 
 ## TL;DR
 
@@ -35,6 +39,11 @@
    not the chain.
 5. **The two-line PC loop is refuted by measurement**: 2.4% solvable from an
    empty board (8/420). Do not spend time on it.
+6. **A second PC was made to complete**, end to end, through the runtime, from
+   two committed routes and no play-time solving. The one thing that blocked it
+   was `RecoveryConfig.completion_trigger_max_covered = 1` — a constant tuned to
+   the PCO residue's single pocket, and deliberately separated from the value
+   layer's knob so it could be moved. See **Prototype**.
 
 ## What the brief got wrong, with evidence
 
@@ -56,11 +65,12 @@ boards (`scratch/probe_landing.py`, 40 samples, 33 completions):
     33/33  phase=5  dealt=12  placed=10  hold occupied
            holds seen: O 7, J 7, S 6, Z 5, I 3, L 3, T 2
 
-The existing family graph agrees and always did — `graph_run2.json` records the
-transition `(None,1) → phase 5` six times and `(hold,1) → phase 4` forty-one
-times, the difference being exactly whether the hold was already full. The
-`(hold, phase)` landing distribution in that file is the independent
-confirmation; nobody had read the hold term out of it.
+The existing family graph agrees and always did. Every phase-1 source node in
+`graph_run2.json` lands on phase 4 — `('I',1)`, `('J',1)`, `('O',1)`, `('S',1)`,
+`('T',1)`, `('Z',1)` — and exactly one lands on phase 5: `(None, 1)`, the one
+whose hold starts empty. The `(hold, phase)` landing distribution in that file
+was the independent confirmation all along; nobody had read the hold term out of
+it.
 
 `family_graph.advance_phase(phase, height)` encodes the *hold-neutral* version
 (`phase + 2.5*height`) and is correct only for a PC that neither fills nor
@@ -114,8 +124,13 @@ piece. Enumerating the two-stage partitions of 14 lines from `(None, 1)`:
 |---|---|---|
 | **8 then 6** | 20, 15 | **(hold, 1)** — full fresh bag visible |
 | 2 then 12 | 5, 30 | (hold, 0) — bag-aligned, but see below |
-| 4 then 10 | 10, 25 | (hold, 5) |
 | 6 then 8 | 15, 20 | (hold, 3) |
+| 4 then 10 | 10, 25 | (hold, 5) |
+| 12 then 2 | 30, 5 | (hold, 4) |
+| 10 then 4 | 25, 10 | (hold, 6) |
+
+(Intermediate phase is `1 + p1 + 1`: the first PC starts hold-empty and has to
+fill the hold, since the second must empty it again to close the loop.)
 
 `8 then 6` is the only two-stage loop whose intermediate boundary sits at phase
 1, and `2 then 12` — the other bag-aligned one — dies on the two-line
@@ -138,14 +153,20 @@ remaining seven placements of a four-line PC come out of that one fresh bag:
                        --7 placements, all of bag 3-->   perfect clear
 
 Both halves are certain. Nothing in the chain ever has to commit before the
-pieces it depends on are visible — which is precisely the thing that forced the
-opener into two stages and cost it 67 of its 100 points. Pinned by
-`BridgeToPhaseOneTest`.
+pieces it depends on are visible — unlike the opener, whose stage 1 has to
+commit a six-lock setup while three of the ten pieces it will need are still
+unseen. (That is not where the opener's 32% goes: the shortfall is stage-1
+rigidity, as the outcome handoff says. But it *is* why the opener needs a
+two-stage split at all, and the chain's split is a different, easier thing —
+"wait for the bag you can already see the front of", not "commit blind".)
+Pinned by `BridgeToPhaseOneTest`.
 
-Deficit check across all phases (placements needed, minus pieces certain at the
-phase-1 boundary): every phase admits a zero-deficit split of a ten-placement
-PC. Phase 1 itself is the awkward one, which is why the *opener* needs stage 2
-and the chain does not.
+Every phase admits a zero-deficit split of a ten-placement PC — pinned by
+`test_every_phase_admits_a_zero_deficit_split_of_a_four_line_pc`. Phases 2–6
+take the short bridge; phases 1 and 0 need the long one (bridge out the whole
+current bag, `k + 7` placements), which is still entirely visible. The one case
+not covered is phase 1 with an *empty* hold — which is the opener, and is
+exactly why the opener is the hard one.
 
 This reframes the cost. The key space of a naive phase-5 library is
 `hold(7) × ordered-3-of-bag2(210) × ordered-3-of-bag3(210) = 308,700` — a
@@ -171,9 +192,18 @@ orderings.
   control. Same run, second route removed: `route_miss_setup == 1` and the hook
   returns `None`. The second commit came from the library, not from the runtime.
 
-**Mutation tested.** Restricting stage 1 to `board.pieces_dealt % 7 == 1` — the
-smallest possible way to make the runtime phase-specific — fails 8 of the 12
-tests including both chaining tests. Reverted; the suite passes clean.
+**Mutation tested, twice.**
+
+- Restricting stage 1 to `board.pieces_dealt % 7 == 1` — the smallest possible
+  way to make the runtime phase-specific — fails **8 of the 13** tests,
+  including both chaining tests.
+- Making the phase count *placements* instead of deals
+  (`visibility.next_queue_bag_index` returning `pieces_placed % 7`) — which is
+  precisely the brief's own error — fails **2 of the 13**.
+
+Both reverted; the module passes clean, and `git diff --name-only` against the
+branch point shows **zero** files under `ttr/`, `data/`, or the generators. The
+only non-scratch addition is the new test module and this document.
 
 So: commit a route, drain it one target per piece resolved against the live
 board, hand off between stages, abandon rather than drift, funnel that says why
@@ -249,7 +279,82 @@ empty board, enumerates flat three-placement bridges (deduplicated by
 finish), ranks them by bumpiness, and puts the flattest few to a seven-lock
 solve against the *actual* bag 3.
 
-RESULT_PLACEHOLDER
+**Result.** Every landing offers **339–452** distinct flat three-placement
+bridges — hundreds of certain ways to reach phase 1 — and trying only the three
+flattest of them finds a second PC on most landings:
+
+    [1] bag1=TIZJOLS landing hold=Z phase=5 bridges=412 tried=3 pc2=YES
+    [2] bag1=JITOZSL landing hold=Z phase=5 bridges=452 tried=3 pc2=YES
+    [3] bag1=ZTLOSIJ landing hold=Z phase=5 bridges=339 tried=3 pc2=no
+
+An earlier two-landing pass at two bridges each was 2/2. **Treat these as
+existence evidence, not a rate** — the sample is small, and it is a lower bound
+twice over: three bridges out of four hundred, and a budget-limited solve whose
+negatives are not proof. A fifteen-landing run was still in flight when this was
+written; it is ~7 minutes per landing, dominated by the seven-lock solve, and
+its log is `scratch/chain2_run.out.txt`. The number that matters for planning is
+not this rate but the *universal* completability of a chosen residue (step 1
+below), which is a property of the residue and not of the landing.
+
+### And the second PC completes through the runtime
+
+`scratch/prove_chain2.py` closes the loop: it takes one landing, builds the two
+routes (three-target bridge, seven-target finish), puts the bridge in
+`opener_route_library` and the finish in `completion_route_library`, and then
+drives `_default_pc_hook` decision by decision from the landing board. Nothing
+is solved at play time; both stages come out of libraries.
+
+It does, and **one config constant is the entire difference**:
+
+    landing: current=S hold=Z preview=LOIJO phase=5
+    bridge mask=220250243072 targets=3   finish targets=7
+
+    completion_trigger_max_covered=1     (the default)
+      runtime sources: 3 x pc-route
+      SECOND PC COMPLETED: False
+      gate: admit=False gated=True covered=3
+      route_commit=1 route_pieces=3 route_miss_gated=1
+
+    completion_trigger_max_covered=8
+      runtime sources: 10 x pc-route
+      SECOND PC COMPLETED: True
+      gate: admit=True gated=False covered=3
+      route_commit=2 route_pieces=10 route_miss_gated=0 route_bail=0
+
+    residue observation: current='I' hold='O' preview=JOTSZ bag_index=1
+    finish keyed at:     current='I' hold='O' preview=JOTSZ bag_index=1
+
+Ten placements, every one of them `pc-route`, two library commits, no bails, no
+misses, and a genuinely empty board at the end. **The second perfect clear is
+executed entirely from libraries — no solver runs at play time — and no line of
+`recovery.py` changed.**
+
+The default run is the more informative half. Stage 1 committed the bridge and
+drained all three targets; the handoff then failed on
+`RecoveryConfig.completion_trigger_max_covered = 1`. That constant is tuned to
+the PCO residue, which carries exactly one covered cell by construction (the
+pocket under the `S` at `(39, 3)`); this bridge tucks an `S` and a `Z` and
+carries three. It is not a shared knob — it was deliberately split out of
+`pc_trigger_max_covered` precisely so it could be moved without touching the
+value layer's baseline — so raising it, or generating overhang-free bridges,
+are both fine and neither disturbs anything else.
+
+Two smaller readings: `route_complete` stays `0` because it is charged on the
+decision *after* the board goes empty and the drive stops at the tenth piece —
+the same off-by-one the outcome handoff documents for `--max-pieces 12`. And
+the residue observation and the finish route's key are identical, which is what
+says the keying is sound rather than accidentally lucky.
+
+**Two things this cost, worth knowing before you repeat it.**
+
+1. **Do not re-derive a bridge's targets from `lock_history`.** History entries
+   are `(piece, rot, row, col, cleared)` and carry no hold provenance, so a
+   re-derivation picks an arbitrary one and can leave the executed bridge on a
+   *different held piece* than the completion was solved against. It replays
+   fine and the stage-2 lookup then misses, silently. Carry the `PcTarget`s
+   along as the search generates them.
+2. **`route_miss_gated` earned its keep.** It named the failure on the first
+   run, from the funnel alone, with no debugging.
 
 ## Recommended next step, with cost
 
@@ -278,7 +383,15 @@ RESULT_PLACEHOLDER
 3. **Bridge library.** Keyed at the phase-5 empty board on
    `(hold, tail of bag 2)` — 210 orderings, expanded to full five-deep preview
    keys the way `build_completion_routes` already expands 840 prefixes into
-   5040 entries. Cheap.
+   5040 entries. Cheap. **Raise `completion_trigger_max_covered` and/or prefer
+   uncovered bridges** — see the prototype above, where the default `1` is the
+   one thing that stopped the handoff. That constant is safe to move: it was
+   deliberately split out of `pc_trigger_max_covered` (the whole-agent knob the
+   value layer reads) for exactly this reason, and its `1` is tuned to the PCO
+   residue's single pocket under the `S` at `(39, 3)` and nothing else. A chain
+   residue is a different board and wants a different number. Choosing
+   zero-covered bridges at generation time is the belt-and-braces version and
+   costs nothing.
 
 4. **Measure with `probe_pc_funnel.py --routes`** on uniformly drawn seeds (not
    `range(N)` — the docstring's table is right and the trap is real), reading
@@ -306,13 +419,24 @@ tetrominoes, so a one-piece-per-letter pattern almost never matches.
   route keys on the fine node and chooses its own landing hold. Read the
   closed set as "no guaranteed loop under a live belief solver at coarse
   granularity", which is what the June handoff meant, not as a bound on this.
-- The graph's per-node best coverage at phase-5 sources is 0.50–1.00 (mean
-  ≈0.82) with `preview_pieces=16`, i.e. an oracle measure of *whether a second
-  PC exists*. That is the ceiling for PC #2 and it is high.
-- `scratch/` in this branch holds the probes: `probe_landing.py`,
-  `probe_2line.py`, `probe_residue.py`, `time_solve.py`, `probe_chain2.py`,
-  `read_graph.py`. None of them are wired into anything.
+- The graph's per-node best coverage at phase-5 sources is 0.50–1.00, mean
+  **0.79** over the seven nodes (phase-1 sources: 0.80–0.97, mean 0.88), taken
+  with `preview_pieces=16` — an oracle measure of *whether a second PC exists*
+  after the best committed first move, not of whether a 5-preview agent could
+  find it. That is the ceiling for PC #2 and it is high.
+  (`scratch/read_graph.py` prints these.)
+- `scratch/` in this branch holds the probes, none wired into anything:
+  `probe_landing.py` (the landing measurement), `probe_2line.py` (the two-line
+  refutation), `probe_residue.py` / `time_solve.py` (residue screening and
+  solver timing), `probe_chain2.py` (is a second PC reachable),
+  `prove_chain2.py` (the end-to-end runtime proof), `read_graph.py`
+  (`graph_run2.json` summary + closed sets). `probe_residue.py` is the one to
+  pick up first for step 1 of the plan — it screens candidate masks but its
+  per-solve budget is too generous; drop it, and run it detached.
 - The `pc_core` Rust binary is gitignored, so a fresh worktree has none. The
   one at `C:/Users/danie/ttr/ttr/agent/blitz/pc_core/target/release/` is built
   from byte-identical sources (`diff -r` clean) and can be copied rather than
   rebuilt.
+- `family_graph.advance_phase` is dead outside tests and encodes the hold-free
+  law. Either delete it or give it the hold term; leaving it is how the wrong
+  arithmetic gets picked up again.
