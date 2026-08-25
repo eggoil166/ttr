@@ -306,6 +306,10 @@ def save_pc_routes_json(routes: tuple[PcRoute, ...], path: str | Path) -> None:
     Path(path).write_text(
         json.dumps(pc_routes_to_data(routes), indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
+        # Without this, write_text translates every newline to CRLF on Windows
+        # and a committed route library ends up with different bytes depending
+        # on which machine generated it.
+        newline="\n",
     )
 
 
