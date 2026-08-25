@@ -1,0 +1,57 @@
+{
+  "schema": "ttr.blitz.pco_route_coverage.v1",
+  "bag1_limit": null,
+  "truncated": false,
+  "include_soft_drop": true,
+  "stage1": {
+    "standard": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1064,
+      "rate": 0.2111111111111111,
+      "distinct_residues": 1,
+      "residue_mask": 970545045379,
+      "seconds": 2399.9
+    },
+    "mirrored": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1064,
+      "rate": 0.2111111111111111,
+      "distinct_residues": 1,
+      "residue_mask": 970603765511,
+      "seconds": 2430.8
+    },
+    "combined": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1936,
+      "rate": 0.38412698412698415,
+      "standard_only": 872,
+      "mirrored_only": 872,
+      "both": 192,
+      "mirrored_is_piece_swap_of_standard": true
+    }
+  },
+  "stage2": {
+    "standard": {
+      "orderings_tested": 5040,
+      "orderings_solved": 4302,
+      "orderings_rate": 0.8535714285714285,
+      "prefixes_tested": 840,
+      "prefixes_solved": 717,
+      "prefixes_rate": 0.8535714285714285,
+      "bridge_failures": 0
+    },
+    "mirrored": {
+      "orderings_tested": 5040,
+      "orderings_solved": 4302,
+      "orderings_rate": 0.8535714285714285,
+      "prefixes_tested": 840,
+      "prefixes_solved": 717,
+      "prefixes_rate": 0.8535714285714285,
+      "bridge_failures": 0
+    }
+  },
+  "opener_pc_rate": 0.32787981859410426,
+  "setup_routes": 2128,
+  "completion_routes": 8604,
+  "seconds": 9092.9
+}

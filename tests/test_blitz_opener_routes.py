@@ -2,12 +2,25 @@ from __future__ import annotations
 
 import unittest
 
+from build_opener_routes import (
+    _BAG2_FILLER,
+    _sweep_setup_routes,
+    added_cells,
+    build_completion_routes,
+    build_setup_route,
+    completion_start_board,
+    residue_board,
+    residue_mask,
+)
 from ttr.agent.blitz.patterns import (
+    MIRRORED_PCO_HOLD_I,
+    STANDARD_PCO_HOLD_I,
     PcRoute,
     PcRouteObservation,
     PcTarget,
     PcTransitionLibrary,
     _route_observation,
+    board_matches_pattern,
     pc_target_from_data,
     pc_target_to_data,
 )
@@ -31,7 +44,7 @@ from ttr.agent.blitz.route_exec import (
     validate_routes,
 )
 from ttr.agent.input_planner import cached_legal_locks, legal_locks
-from ttr.board import SpinKind
+from ttr.board import BOARD_COLS, BOARD_ROWS, Board, SpinKind
 from ttr.cli import _board_from_blitz_rust_boundary, _parse_blitz_rust_boundary
 
 # Two garbage rows shaped so that one T landing is reachable only by tucking
@@ -92,6 +105,24 @@ def _clearable_board():
     return _garbage_board(_CLEARABLE_ROWS, "I,-,OSILZ,1")
 
 
+def _a_lock(board):
+    """One legal lock on ``board``, chosen without depending on sort order.
+
+    ``_a_lock(board)`` reads whichever lock the enumerator
+    happens to emit first, so a change to the enumeration order -- a different
+    rotation sweep, a new cost tie-break -- would silently re-point every test
+    that used it at a different placement. The landing itself is the stable
+    identity, so pick on that.
+    """
+    return min(
+        cached_legal_locks(board),
+        key=lambda lock: (
+            lock.piece, lock.final_rot, lock.final_row, lock.final_col,
+            lock.used_hold,
+        ),
+    )
+
+
 def _clearing_lock(board):
     """The lock that empties ``board``, chosen by ttr's own all-clear flag.
 
@@ -130,7 +161,7 @@ class PcTargetHoldTest(unittest.TestCase):
 class ResolveTargetTest(unittest.TestCase):
     def test_resolves_a_lock_taken_from_the_same_board(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         resolved = resolve_target(board, target_from_lock(lock))
         self.assertIsNotNone(resolved)
         self.assertEqual(resolved.piece, lock.piece)
@@ -141,7 +172,7 @@ class ResolveTargetTest(unittest.TestCase):
 
     def test_unreachable_target_returns_none(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         bogus = target_from_lock(lock)
         # Row 0 is the top of a 40-row board; no hard-dropped lock lands there.
         resolved = resolve_target(board, PcTarget(
@@ -168,8 +199,8 @@ class ResolveTargetTest(unittest.TestCase):
 class ReplayRouteTest(unittest.TestCase):
     def test_replays_a_route_built_from_real_locks(self) -> None:
         board = _osilz_board()
-        first = cached_legal_locks(board)[0]
-        second = cached_legal_locks(first.board)[0]
+        first = _a_lock(board)
+        second = _a_lock(first.board)
         route = PcRoute(
             name="two-step",
             targets=(target_from_lock(first), target_from_lock(second)),
@@ -180,7 +211,7 @@ class ReplayRouteTest(unittest.TestCase):
 
     def test_returns_none_when_a_target_is_unreachable(self) -> None:
         board = _osilz_board()
-        first = cached_legal_locks(board)[0]
+        first = _a_lock(board)
         dead = PcTarget(piece=first.piece, rot=first.final_rot, row=0,
                         col=first.final_col, cleared=0, used_hold=first.used_hold)
         route = PcRoute(name="dead", targets=(target_from_lock(first), dead))
@@ -190,7 +221,7 @@ class ReplayRouteTest(unittest.TestCase):
 class TargetFromLockTest(unittest.TestCase):
     def test_records_cleared_and_spin_kind(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         target = target_from_lock(lock)
         self.assertEqual(target.cleared, lock.lines_cleared)
         self.assertIs(target.expected_spin_kind, lock.board.lock_metadata[-1].spin_kind)
@@ -206,7 +237,7 @@ class TargetFromLockTest(unittest.TestCase):
 class ResolveTargetDiscriminationTest(unittest.TestCase):
     def test_spin_kind_mismatch_does_not_resolve(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         self.assertIs(lock.board.lock_metadata[-1].spin_kind, SpinKind.NONE)
         demands_spin = PcTarget(
             piece=lock.piece, rot=lock.final_rot, row=lock.final_row,
@@ -217,7 +248,7 @@ class ResolveTargetDiscriminationTest(unittest.TestCase):
 
     def test_cleared_mismatch_does_not_resolve(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         self.assertEqual(lock.lines_cleared, 0)
         demands_clear = PcTarget(
             piece=lock.piece, rot=lock.final_rot, row=lock.final_row,
@@ -242,18 +273,18 @@ class RouteGateTest(unittest.TestCase):
 
     def test_board_with_one_lock_is_not_empty(self) -> None:
         board = _osilz_board()
-        placed = cached_legal_locks(board)[0].board
+        placed = _a_lock(board).board
         self.assertFalse(board_is_empty(placed))
 
     def test_route_that_does_not_clear_fails_the_gate(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         route = PcRoute(name="one-piece", targets=(target_from_lock(lock),))
         self.assertFalse(route_reaches_empty(board, route))
 
     def test_validate_routes_raises_on_a_non_clearing_route(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         route = PcRoute(name="one-piece", targets=(target_from_lock(lock),))
         with self.assertRaises(RouteValidationError):
             validate_routes(lambda _route: _osilz_board(), (route,))
@@ -299,8 +330,8 @@ class RouteGateTest(unittest.TestCase):
 class EmitRouteTest(unittest.TestCase):
     def test_emits_targets_in_order_and_advances(self) -> None:
         board = _osilz_board()
-        first = cached_legal_locks(board)[0]
-        second = cached_legal_locks(first.board)[0]
+        first = _a_lock(board)
+        second = _a_lock(first.board)
         state = _CommitmentState()
         state.route = PcRoute(
             name="two-step",
@@ -323,7 +354,7 @@ class EmitRouteTest(unittest.TestCase):
 
     def test_clears_route_when_exhausted(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         state = _CommitmentState()
         state.route = PcRoute(name="one", targets=(target_from_lock(lock),))
         config = RecoveryConfig()
@@ -338,7 +369,7 @@ class EmitRouteTest(unittest.TestCase):
 
     def test_abandons_route_when_target_unresolvable(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         state = _CommitmentState()
         state.route = PcRoute(
             name="dead",
@@ -405,8 +436,8 @@ class RouteBoardCrossCheckTest(unittest.TestCase):
 
     def test_bails_on_a_sequential_route_when_the_board_did_not_advance(self) -> None:
         board = _osilz_board()
-        first = cached_legal_locks(board)[0]
-        second = cached_legal_locks(first.board)[0]
+        first = _a_lock(board)
+        second = _a_lock(first.board)
         state = _CommitmentState()
         state.route = PcRoute(
             name="two-step",
@@ -421,7 +452,7 @@ class RouteBoardCrossCheckTest(unittest.TestCase):
 
     def test_no_expectation_before_the_first_emit(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         state = _CommitmentState()
         state.route = PcRoute(name="one", targets=(target_from_lock(lock),))
         self.assertIsNone(state.route_lock_count)
@@ -431,7 +462,7 @@ class RouteBoardCrossCheckTest(unittest.TestCase):
 class RouteAllClearResetTest(unittest.TestCase):
     def test_all_clear_clears_the_route_commitment(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         state = _CommitmentState()
         state.route = PcRoute(
             name="stale",
@@ -467,8 +498,8 @@ def _cheap_pc(**kwargs) -> RecoveryConfig:
 
 def _two_step_route(board, name: str = "stage1") -> PcRoute:
     """A replayable two-target route keyed to ``board``'s own observation."""
-    first = cached_legal_locks(board)[0]
-    second = cached_legal_locks(first.board)[0]
+    first = _a_lock(board)
+    second = _a_lock(first.board)
     return PcRoute(
         name=name,
         targets=(target_from_lock(first), target_from_lock(second)),
@@ -503,7 +534,7 @@ class OpenerRouteWiringTest(unittest.TestCase):
     def test_empty_board_commits_a_matching_route(self) -> None:
         board = _osilz_board()
         route = _two_step_route(board)
-        first = cached_legal_locks(board)[0]
+        first = _a_lock(board)
         policy = RecoveryPolicy.with_defaults(
             _cheap_pc(opener_route_library=PcTransitionLibrary((route,)))
         )
@@ -636,7 +667,7 @@ class OpenerRouteWiringTest(unittest.TestCase):
         # One defective route and one keyed route that will not replay: two
         # different bugs in the same lookup, and both must be legible.
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         dead = PcRoute(
             name="dead",
             targets=(
@@ -700,7 +731,7 @@ class OpenerRouteWiringTest(unittest.TestCase):
         # hold a route for this bag, and it would not replay on the board it was
         # keyed to. That is a correctness bug and gets its own counter.
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         dead = PcRoute(
             name="dead",
             targets=(
@@ -1219,7 +1250,7 @@ class CompletionHandoffTest(unittest.TestCase):
         board = _osilz_board()
         elsewhere = PcRoute(
             name="elsewhere",
-            targets=(target_from_lock(cached_legal_locks(board)[0]),),
+            targets=(target_from_lock(_a_lock(board)),),
             start_observation=_elsewhere_observation(),
         )
         config = _cheap_pc(
@@ -1311,14 +1342,6 @@ class CompletionHandoffTest(unittest.TestCase):
         self.assertEqual(state.funnel.route_bail, 0)
 
 
-from build_opener_routes import BAG, added_cells, build_setup_route
-from ttr.agent.blitz.patterns import (
-    MIRRORED_PCO_HOLD_I,
-    STANDARD_PCO_HOLD_I,
-    board_matches_pattern,
-)
-from ttr.board import BOARD_COLS, BOARD_ROWS, Board
-
 # I first so it goes straight to hold; the remaining six are then placed in
 # queue order, because holding again would swap the I back out. Not every such
 # order realises the pattern -- see the miss test below -- so this one is a
@@ -1339,7 +1362,7 @@ _TUCK_BAG_ORDER = "SJILOTZ"
 
 def _pco_board(bag_order: str) -> Board:
     """The board ``build_setup_route`` builds for ``bag_order``."""
-    return Board(list(bag_order) + list(BAG))
+    return Board(list(bag_order) + list(_BAG2_FILLER))
 
 
 def _occupied_cells(board: Board) -> frozenset[tuple[int, int]]:
@@ -1354,7 +1377,7 @@ def _occupied_cells(board: Board) -> frozenset[tuple[int, int]]:
 class AddedCellsTest(unittest.TestCase):
     def test_added_cells_reports_exactly_the_new_cells(self) -> None:
         board = _osilz_board()
-        lock = cached_legal_locks(board)[0]
+        lock = _a_lock(board)
         cells = added_cells(board.grid, lock.new_grid)
         self.assertEqual(len(cells), 4)
         # The board starts empty, so the four new cells are the only occupied
@@ -1363,8 +1386,8 @@ class AddedCellsTest(unittest.TestCase):
 
     def test_added_cells_ignores_cells_that_were_already_filled(self) -> None:
         board = _osilz_board()
-        first = cached_legal_locks(board)[0]
-        second = cached_legal_locks(first.board)[0]
+        first = _a_lock(board)
+        second = _a_lock(first.board)
         cells = added_cells(first.board.grid, second.new_grid)
         self.assertEqual(len(cells), 4)
         self.assertFalse(any(first.board.grid[row][col] for row, col in cells))
@@ -1472,3 +1495,230 @@ class SetupRouteTest(unittest.TestCase):
         # at (37, 1), sealing the pocket the T needs -- (37, 0), (38, 0),
         # (39, 0), (38, 1) -- and no soft drop reaches into it.
         self.assertIsNone(build_setup_route("ISZLOTJ"))
+
+
+# A second bag-1 ordering the standard assignment also realises, found by the
+# same sweep that produced _PCO_BAG_ORDER. Its only job is to prove the residue
+# is a property of the pattern and not of the ordering that reached it.
+_SECOND_PCO_BAG_ORDER = "ILOJSTZ"
+
+# Two bag-2 orderings the standard residue completes, and one it does not. The
+# first two share the prefix "OJLI", which is what the completion solve keys on:
+# only the first four pieces of bag 2 can be locked, because four locks fill the
+# sixteen free cells and the hold buffer reaches no further than the fourth.
+_SOLVED_BAG2 = "OJLISTZ"
+_SOLVED_BAG2_SIBLING = "OJLITSZ"
+_UNSOLVED_BAG2 = "IJLZOST"
+# Completes only when soft drops are enumerated: no hard-drop-only placement
+# sequence fills the residue from I, J, L, O.
+_SOFT_DROP_ONLY_BAG2 = "IJLOSTZ"
+
+
+def _bottom_four_free_cells(board: Board) -> frozenset[tuple[int, int]]:
+    return frozenset(
+        (row, col)
+        for row in range(BOARD_ROWS - 4, BOARD_ROWS)
+        for col in range(BOARD_COLS)
+        if not board.grid[row][col]
+    )
+
+
+class ResidueBoardTest(unittest.TestCase):
+    def test_leaves_sixteen_free_cells_in_the_bottom_four_rows(self) -> None:
+        # Forty cells in rows 36-39, twenty-four filled by the six pattern
+        # pieces. The sixteen that remain are exactly four more tetrominoes,
+        # which is why the completion is a four-lock lookup and not a search.
+        self.assertEqual(len(_bottom_four_free_cells(residue_board(_PCO_BAG_ORDER))), 16)
+
+    def test_leaves_everything_above_the_bottom_four_rows_empty(self) -> None:
+        board = residue_board(_PCO_BAG_ORDER)
+        self.assertFalse(any(any(board.grid[row]) for row in range(BOARD_ROWS - 4)))
+
+    def test_the_residue_grid_is_exactly_the_pattern(self) -> None:
+        self.assertTrue(
+            board_matches_pattern(residue_board(_PCO_BAG_ORDER), STANDARD_PCO_HOLD_I)
+        )
+
+    def test_every_ordering_lands_on_the_same_residue(self) -> None:
+        # The pattern is a fixed cell assignment, so the ordering only changes
+        # the order the cells are filled in. This is what makes the completion
+        # search one residue per pattern instead of one per covered ordering.
+        self.assertEqual(
+            _occupied_cells(residue_board(_PCO_BAG_ORDER)),
+            _occupied_cells(residue_board(_SECOND_PCO_BAG_ORDER)),
+        )
+
+    def test_the_mirrored_pattern_lands_on_the_mirror_image_residue(self) -> None:
+        standard = _occupied_cells(residue_board(_PCO_BAG_ORDER))
+        mirrored = _occupied_cells(
+            residue_board(_MIRRORED_BAG_ORDER, pattern=MIRRORED_PCO_HOLD_I)
+        )
+        self.assertEqual(
+            mirrored,
+            frozenset((row, BOARD_COLS - 1 - col) for row, col in standard),
+        )
+
+    def test_raises_for_an_ordering_that_cannot_realise_the_pattern(self) -> None:
+        # Loudly, not as None: a caller that treats a miss as a residue would
+        # solve completions against an empty board and emit routes for it.
+        with self.assertRaises(RouteValidationError):
+            residue_board("ISZLOTJ")
+
+    def test_the_bag_two_ordering_reaches_the_residue_queue(self) -> None:
+        observation = _route_observation(residue_board(_PCO_BAG_ORDER, bag2=_SOLVED_BAG2))
+        self.assertEqual(observation.current, _SOLVED_BAG2[0])
+        self.assertEqual(observation.hold, "I")
+        self.assertEqual(observation.preview, tuple(_SOLVED_BAG2[1:6]))
+
+
+class CompletionStartBoardTest(unittest.TestCase):
+    def test_matches_the_board_the_setup_route_actually_leaves(self) -> None:
+        # Generation solves and validates against the reconstructed residue
+        # rather than replaying the six-lock setup 5040 times. That is only
+        # sound while the reconstruction is indistinguishable from the replay,
+        # in both the grid and the observation the library is keyed on.
+        for bag2 in (_SOLVED_BAG2, "TZSOIJL"):
+            with self.subTest(bag2=bag2):
+                replayed = residue_board(_PCO_BAG_ORDER, bag2=bag2)
+                rebuilt = completion_start_board(replayed, bag2)
+                self.assertEqual(_occupied_cells(rebuilt), _occupied_cells(replayed))
+                self.assertEqual(
+                    _route_observation(rebuilt), _route_observation(replayed)
+                )
+
+
+class BuildCompletionRoutesTest(unittest.TestCase):
+    def test_emits_a_four_lock_route_that_empties_the_residue(self) -> None:
+        residue = residue_board(_PCO_BAG_ORDER)
+        routes, _coverage = build_completion_routes(residue, (_SOLVED_BAG2,))
+        self.assertEqual(len(routes), 1)
+        self.assertEqual(len(routes[0].targets), 4)
+        self.assertEqual(sum(target.cleared for target in routes[0].targets), 4)
+        self.assertTrue(
+            route_reaches_empty(completion_start_board(residue, _SOLVED_BAG2), routes[0])
+        )
+
+    def test_every_emitted_route_carries_a_start_observation(self) -> None:
+        # A route with none is filed under PcTransitionLibrary._unkeyed and
+        # handed back from EVERY lookup, so it would be committed against
+        # boards it was never built for.
+        residue = residue_board(_PCO_BAG_ORDER)
+        routes, _coverage = build_completion_routes(
+            residue, (_SOLVED_BAG2, _SOLVED_BAG2_SIBLING)
+        )
+        self.assertTrue(routes)
+        for route in routes:
+            self.assertIsNotNone(route.start_observation)
+
+    def test_the_route_key_is_what_the_runtime_observes_at_the_residue(self) -> None:
+        # The runtime looks the completion library up with the full five-piece
+        # preview a real queue shows. A route keyed on the four pieces the
+        # solve happens to need is filed under a key no board ever produces,
+        # and the library then misses every lookup while looking well-formed.
+        residue = residue_board(_PCO_BAG_ORDER, bag2=_SOLVED_BAG2)
+        routes, _coverage = build_completion_routes(residue, (_SOLVED_BAG2,))
+        library = PcTransitionLibrary(routes)
+        self.assertEqual(
+            library.routes_for_observation(_route_observation(residue)), routes
+        )
+
+    def test_solves_completions_that_need_a_soft_drop(self) -> None:
+        # 365 of the 840 bag-2 prefixes complete by hard drop alone; 717 do
+        # once soft drops are enumerated. The runtime resolves targets through
+        # patterns._target_locks, which enumerates them, so solving the
+        # hard-drop-only universe would throw half the library away for
+        # nothing -- and would look like a genuine PCO coverage gap.
+        residue = residue_board(_PCO_BAG_ORDER)
+        routes, _coverage = build_completion_routes(residue, (_SOFT_DROP_ONLY_BAG2,))
+        self.assertEqual(len(routes), 1)
+        self.assertTrue(
+            route_reaches_empty(
+                completion_start_board(residue, _SOFT_DROP_ONLY_BAG2), routes[0]
+            )
+        )
+
+    def test_an_unsolvable_bag_two_ordering_yields_no_route(self) -> None:
+        residue = residue_board(_PCO_BAG_ORDER)
+        routes, coverage = build_completion_routes(residue, (_UNSOLVED_BAG2,))
+        self.assertEqual(routes, ())
+        self.assertEqual(coverage["orderings_solved"], 0)
+
+    def test_coverage_counts_prefixes_and_orderings_separately(self) -> None:
+        # Orderings are the library keys; prefixes are the solves. Reporting
+        # only one of them hides either the file size or the real PCO rate.
+        residue = residue_board(_PCO_BAG_ORDER)
+        routes, coverage = build_completion_routes(
+            residue, (_SOLVED_BAG2, _SOLVED_BAG2_SIBLING, _UNSOLVED_BAG2)
+        )
+        self.assertEqual(len(routes), 2)
+        self.assertEqual(coverage["orderings_tested"], 3)
+        self.assertEqual(coverage["orderings_solved"], 2)
+        self.assertEqual(coverage["prefixes_tested"], 2)
+        self.assertEqual(coverage["prefixes_solved"], 1)
+        self.assertEqual(coverage["bridge_failures"], 0)
+
+    def test_siblings_of_one_prefix_get_their_own_keys(self) -> None:
+        # Two bag-2 orderings sharing a prefix have the same locks but
+        # different previews, so they are two library entries, not one.
+        residue = residue_board(_PCO_BAG_ORDER)
+        routes, _coverage = build_completion_routes(
+            residue, (_SOLVED_BAG2, _SOLVED_BAG2_SIBLING)
+        )
+        self.assertEqual(len(routes), 2)
+        self.assertEqual(routes[0].targets, routes[1].targets)
+        self.assertNotEqual(
+            routes[0].start_observation.preview, routes[1].start_observation.preview
+        )
+
+    def test_the_two_patterns_collide_on_one_key(self) -> None:
+        # Both residues are reached with the same hold and the same queue, so
+        # they are indistinguishable to the library index. Only replaying to
+        # empty tells them apart -- which is why the stage-2 lookup passes
+        # require_all_clear and the stage-1 lookup does not.
+        standard = residue_board(_PCO_BAG_ORDER, bag2=_SOLVED_BAG2)
+        mirrored = residue_board(
+            _MIRRORED_BAG_ORDER, pattern=MIRRORED_PCO_HOLD_I, bag2=_SOLVED_BAG2
+        )
+        standard_routes, _ = build_completion_routes(
+            standard, (_SOLVED_BAG2,), name="pco-completion-standard"
+        )
+        mirrored_routes, _ = build_completion_routes(
+            mirrored, (_SOLVED_BAG2,), name="pco-completion-mirrored"
+        )
+        library = PcTransitionLibrary(standard_routes + mirrored_routes)
+
+        candidates = library.routes_for_observation(_route_observation(standard))
+
+        self.assertEqual(len(candidates), 2)
+        self.assertTrue(route_reaches_empty(standard, standard_routes[0]))
+        self.assertTrue(route_reaches_empty(mirrored, mirrored_routes[0]))
+
+
+class SweepSetupRoutesTest(unittest.TestCase):
+    def test_keeps_the_orderings_the_pattern_realises_and_drops_the_rest(self) -> None:
+        routes, covered, _residue, stats = _sweep_setup_routes(
+            STANDARD_PCO_HOLD_I,
+            "standard",
+            (_PCO_BAG_ORDER, "ISZLOTJ", _SECOND_PCO_BAG_ORDER),
+        )
+        self.assertEqual(covered, (_PCO_BAG_ORDER, _SECOND_PCO_BAG_ORDER))
+        self.assertEqual(len(routes), 2)
+        self.assertEqual(stats["orderings_tested"], 3)
+        self.assertEqual(stats["orderings_solved"], 2)
+
+    def test_reports_the_one_residue_its_routes_all_land_on(self) -> None:
+        # The completion search rests on this: one residue per pattern, so one
+        # solve per bag-2 prefix instead of one per covered ordering. It is
+        # measured over the sweep, not assumed, and the reported mask is the
+        # one the completions are actually solved against.
+        _routes, _covered, residue, stats = _sweep_setup_routes(
+            STANDARD_PCO_HOLD_I, "standard", (_PCO_BAG_ORDER, _SECOND_PCO_BAG_ORDER)
+        )
+        self.assertEqual(stats["distinct_residues"], 1)
+        self.assertEqual(stats["residue_mask"], residue_mask(residue))
+
+    def test_raises_when_no_ordering_realises_the_pattern(self) -> None:
+        # Returning an empty sweep would hand main() no residue and it would
+        # go on to solve completions against whatever it had.
+        with self.assertRaises(RouteValidationError):
+            _sweep_setup_routes(STANDARD_PCO_HOLD_I, "standard", ("ISZLOTJ",))

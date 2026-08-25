@@ -3,26 +3,109 @@
 Run once; the JSON output is committed to git and loaded at play time. This
 script is never invoked during play.
 
-    py -3 build_opener_routes.py
+    py -3 build_opener_routes.py                # the real sweep, ~2 hours
+    py -3 build_opener_routes.py --bag1-limit 60  # smoke run, minutes
+
+The sweep is long and memory-hungry (``cached_legal_locks`` retains whole
+boards), so run it backgrounded and expect the cache to be dropped every few
+hundred orderings. ``--bag1-limit`` truncates the bag-1 sweep for a smoke run
+and is recorded in the coverage JSON, so a truncated run cannot be mistaken for
+a full one.
+
+Two libraries come out of this, both committed:
+
+* ``pco_setup_routes.json`` -- six locks that build a PCO residue, keyed by the
+  observation at the empty board. Generated for both the standard and the
+  mirrored cell assignment; an ordering realising both gets two entries under
+  one key and the runtime commits whichever resolves first.
+* ``pco_completion_routes.json`` -- four locks that perfect-clear a residue,
+  keyed by the observation at the residue. The two patterns' residues are
+  reached with the same hold and the same queue, so their routes collide on
+  every key; the runtime tells them apart by replaying to empty
+  (``_commit_library_route(..., require_all_clear=True)``).
+
+Both stages hold the I on the first piece, so every route in both libraries
+places at least one piece out of hold. Under ``RecoveryConfig.allow_hold=False``
+nothing here resolves and the libraries are silently inert -- they are built for
+the hold-enabled configuration and only for it.
 """
 
 from __future__ import annotations
 
+import argparse
+import itertools
+import json
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
 from ttr.agent.blitz.patterns import (
+    MIRRORED_PCO_HOLD_I,
     STANDARD_PCO_HOLD_I,
     Pattern,
     PcRoute,
     PcTarget,
     _route_observation,
+    save_pc_routes_json,
 )
-from ttr.agent.blitz.route_exec import target_from_lock
-from ttr.agent.input_planner import cached_legal_locks
+from ttr.agent.blitz.route_exec import (
+    RouteValidationError,
+    replay_route,
+    target_from_lock,
+    validate_routes,
+)
+from ttr.agent.blitz.rust_core import (
+    _bottom_region_mask,
+    _replay_rust_locks,
+    solve_rust_pc_boundary,
+)
+from ttr.agent.cost import DEFAULT_HANDLING
+from ttr.agent.input_planner import cached_legal_locks, clear_legal_locks_cache
 from ttr.board import BOARD_COLS, BOARD_ROWS, Board
+from ttr.cli import _board_from_blitz_rust_boundary
 
 # Bag 2, appended so the setup board has pieces to spawn past bag 1. Only the
 # first five queue entries are player-visible and a bag-1 ordering supplies six
-# of them, so this constant never reaches the route's start observation.
-BAG = "IJLOSTZ"
+# of them, so this constant never reaches a setup route's start observation.
+# Every call that cares about bag 2 -- everything downstream of the residue --
+# passes its own ordering instead.
+_BAG2_FILLER = "IJLOSTZ"
+
+_PIECES = "IJLOSTZ"
+# Every bag is a permutation of the seven pieces, so both stages enumerate the
+# same 5040 orderings -- bag 1 as the input to the setup search, bag 2 as the
+# key space of the completion library.
+_BAG_ORDERINGS: tuple[str, ...] = tuple(
+    "".join(order) for order in itertools.permutations(_PIECES)
+)
+
+# The residue is four rows deep and the completion clears all four.
+_REGION_LINES = 4
+# Sixteen free cells is four tetrominoes exactly, so the completion is always
+# four locks: never fewer (cells would be left) and never more (there is
+# nowhere to put a fifth).
+_COMPLETION_LOCKS = 4
+# Four locks consume at most four queue pieces -- the hold buffer is already
+# full of the I, so a swap never spawns and the queue advances only on a lock.
+# Everything past the fourth piece of bag 2 is therefore irrelevant to the
+# solve, which is what collapses 5040 orderings into 840 solves.
+_COMPLETION_PREFIX = 4
+
+# Mirroring the board across its vertical axis swaps the chiral pieces. Used to
+# predict the mirrored pattern's bag-1 coverage from the standard pattern's, as
+# an independent check on the second sweep.
+_PIECE_MIRROR = {"I": "I", "O": "O", "T": "T", "S": "Z", "Z": "S", "J": "L", "L": "J"}
+
+# cached_legal_locks retains a LegalLock list -- and a whole Board per lock --
+# for every state it is asked about, and the soft-drop sweep asks about tens of
+# thousands. Left alone it passes 2GB and the run dies. The cache buys nothing
+# across orderings anyway: the queue is part of its key.
+_CACHE_CLEAR_INTERVAL = 200
+
+SETUP_PATH = Path("data/blitz/pco_setup_routes.json")
+COMPLETION_PATH = Path("data/blitz/pco_completion_routes.json")
+COVERAGE_PATH = Path("data/blitz/pco_route_coverage.json")
 
 
 def added_cells(
@@ -42,6 +125,7 @@ def build_setup_route(
     bag_order: str,
     *,
     pattern: Pattern = STANDARD_PCO_HOLD_I,
+    name: str = "pco-setup",
 ) -> PcRoute | None:
     """Realise ``pattern`` from a bag-1 ordering, holding the piece it omits.
 
@@ -50,7 +134,7 @@ def build_setup_route(
     placements. Returns None when the ordering cannot realise the pattern.
     """
     # Board.__init__ spawns the first piece itself; do not advance the queue.
-    board = Board(list(bag_order) + list(BAG))
+    board = Board(list(bag_order) + list(_BAG2_FILLER))
     # Key the route with the same function the executor uses at runtime, so a
     # library lookup cannot miss on a subtly different observation.
     observation = _route_observation(board)
@@ -77,13 +161,347 @@ def build_setup_route(
     targets = walk(board, frozenset(pattern))
     if targets is None:
         return None
-    # A route with no start observation is filed under PcTransitionLibrary's
-    # ``_unkeyed`` bucket and returned for every lookup, so it would be
-    # committed against bags it was never built for. That is a generator bug,
-    # not a runtime condition, and belongs here rather than at play time.
-    assert observation is not None, f"unkeyed setup route for {bag_order!r}"
-    return PcRoute(
-        name=f"pco-setup-{bag_order}",
+    route = PcRoute(
+        name=f"{name}-{bag_order}",
         targets=targets,
         start_observation=observation,
     )
+    # A route with no start observation is filed under PcTransitionLibrary's
+    # ``_unkeyed`` bucket and returned for every lookup, so it would be
+    # committed against bags it was never built for. ``_route_observation``
+    # always builds one, so this asserts the invariant on the emitted route
+    # rather than on the call that produced it -- checking the call would be a
+    # tautology, and checking it after the DFS would skip every miss.
+    assert route.start_observation is not None, f"unkeyed setup route for {bag_order!r}"
+    return route
+
+
+def residue_board(
+    bag_order: str,
+    *,
+    pattern: Pattern = STANDARD_PCO_HOLD_I,
+    bag2: str = _BAG2_FILLER,
+) -> Board:
+    """The board left after the stage-1 setup route for ``bag_order`` executes.
+
+    Raises rather than returning None for an ordering the pattern cannot
+    realise: a caller that read a miss as a residue would solve completions
+    against an empty board and emit routes keyed to one.
+    """
+    route = build_setup_route(bag_order, pattern=pattern)
+    if route is None:
+        raise RouteValidationError(f"{bag_order} cannot realise the pattern")
+    board = Board(list(bag_order) + list(bag2))
+    result = replay_route(board, route)
+    if result is None:
+        raise RouteValidationError(f"setup route {route.name!r} does not replay")
+    return result
+
+
+def residue_mask(board: Board) -> int:
+    """Bitmask of the residue's occupied cells, in the Rust solver's layout.
+
+    ``_bottom_region_mask`` is the same function the live boundary solve uses,
+    so the offline mask cannot drift from the online one. It returns None when
+    anything sits above the region -- for a residue that means the setup route
+    did not do what the pattern says, which is a generator bug.
+    """
+    mask = _bottom_region_mask(board, _REGION_LINES)
+    if mask is None:
+        raise RouteValidationError("residue is not confined to the bottom four rows")
+    return mask
+
+
+def completion_start_board(residue: Board, bag2: str) -> Board:
+    """``residue``'s grid, with ``bag2`` in the queue and the I still held.
+
+    Replaying the six-lock setup once per bag-2 ordering would cost hours for
+    nothing: the ordering cannot change the grid, only what is queued behind
+    it. This rebuilds the same board directly from the mask, and
+    ``CompletionStartBoardTest`` pins the two constructions together.
+    """
+    return _board_from_blitz_rust_boundary(
+        bag2[0],
+        "I",
+        bag2[1:6],
+        _route_observation(residue).next_queue_bag_index,
+        initial_mask=residue_mask(residue),
+        mask_lines=_REGION_LINES,
+    )
+
+
+def _completion_targets(
+    start: Board,
+    mask: int,
+    prefix: str,
+) -> tuple[tuple[PcTarget, ...] | None, bool]:
+    """Solve one bag-2 prefix against the residue; return ``(targets, bridged)``.
+
+    ``bridged`` is False only when the Rust solver found a plan that no legal
+    lock on the Python board matches. That is the coordinate-bridge failure the
+    whole design is afraid of, so it is counted and reported rather than folded
+    into the coverage gap it would otherwise look like.
+    """
+    result = solve_rust_pc_boundary(
+        current=prefix[0],
+        hold="I",
+        preview=prefix[1:],
+        bag_index=_route_observation(start).next_queue_bag_index,
+        initial_mask=mask,
+        max_locks=_COMPLETION_LOCKS,
+        max_lines=_REGION_LINES,
+        candidate_limit=64,
+        max_states=200_000,
+        signatures="any",
+        # The runtime resolves targets through ``patterns._target_locks``,
+        # which enumerates soft drops. Solving in the hard-drop-only universe
+        # would throw away half the completions: 365/840 prefixes solve there
+        # against 717/840 here.
+        include_soft_drop=True,
+    )
+    if not result.plans:
+        return None, True
+    for plan in result.plans:
+        bridged = _replay_rust_locks(
+            start,
+            plan.locks,
+            allow_hold=True,
+            handling=DEFAULT_HANDLING,
+            include_soft_drop=True,
+        )
+        if bridged is not None:
+            _final, locks = bridged
+            return tuple(target_from_lock(lock) for lock in locks), True
+    return None, False
+
+
+def _validated(route: PcRoute, start: Board) -> PcRoute:
+    """``route``, having proved by replay that it empties ``start``.
+
+    Route by route rather than in one pass at the end: a single pass would
+    have to hold every start board and would refill the lock cache with no
+    chance to drop it, and this runs 5040 times per pattern. ``validate_routes``
+    raises rather than filters, which is the point -- a route that does not
+    clear means the Rust plan and the Python board disagree about coordinates
+    or orientation, and that is a generator bug, not a coverage miss.
+    """
+    return validate_routes(lambda _route: start, (route,))[0]
+
+
+def build_completion_routes(
+    residue: Board,
+    orderings: Sequence[str],
+    *,
+    name: str = "pco-completion",
+) -> tuple[tuple[PcRoute, ...], dict]:
+    """Solve the PC completion for each bag-2 ordering against one residue.
+
+    Keyed on the whole ordering, not on the four pieces the solve needs: the
+    runtime looks this library up with ``_route_observation``, whose preview is
+    five pieces deep, and a route keyed on fewer is filed under a key no board
+    ever produces. The solve is still per prefix -- the six orderings sharing
+    one share its locks -- so this is 840 solves and 5040 entries.
+    """
+    mask = residue_mask(residue)
+    by_prefix: dict[str, tuple[PcTarget, ...] | None] = {}
+    routes: list[PcRoute] = []
+    bridge_failures = 0
+    started = time.time()
+    for index, bag2 in enumerate(orderings):
+        if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
+            clear_legal_locks_cache()
+            print(
+                f"  {name}: {index + 1}/{len(orderings)} keyed, "
+                f"{len(routes)} solved, {time.time() - started:.0f}s",
+                flush=True,
+            )
+        start = completion_start_board(residue, bag2)
+        prefix = bag2[:_COMPLETION_PREFIX]
+        if prefix not in by_prefix:
+            targets, bridged = _completion_targets(start, mask, prefix)
+            by_prefix[prefix] = targets
+            bridge_failures += int(not bridged)
+        targets = by_prefix[prefix]
+        if targets is None:
+            continue
+        route = PcRoute(
+            name=f"{name}-{bag2}",
+            targets=targets,
+            start_observation=_route_observation(start),
+        )
+        assert route.start_observation is not None, f"unkeyed completion for {bag2!r}"
+        routes.append(_validated(route, start))
+    solved_prefixes = sum(1 for targets in by_prefix.values() if targets is not None)
+    coverage = {
+        "orderings_tested": len(orderings),
+        "orderings_solved": len(routes),
+        "orderings_rate": len(routes) / len(orderings) if orderings else 0.0,
+        "prefixes_tested": len(by_prefix),
+        "prefixes_solved": solved_prefixes,
+        "prefixes_rate": solved_prefixes / len(by_prefix) if by_prefix else 0.0,
+        "bridge_failures": bridge_failures,
+    }
+    return tuple(routes), coverage
+
+
+def _sweep_setup_routes(
+    pattern: Pattern,
+    pattern_name: str,
+    orderings: Sequence[str],
+) -> tuple[tuple[PcRoute, ...], tuple[str, ...], Board, dict]:
+    """Build every setup route ``pattern`` admits over ``orderings``.
+
+    Also proves the residue is unique: every covered ordering is replayed and
+    its mask compared, so "one residue per pattern" is a measured fact here
+    rather than an assumption the completion search rests on.
+    """
+    routes: list[PcRoute] = []
+    covered: list[str] = []
+    residue: Board | None = None
+    masks: set[int] = set()
+    started = time.time()
+    for index, bag_order in enumerate(orderings):
+        route = build_setup_route(
+            bag_order, pattern=pattern, name=f"pco-setup-{pattern_name}"
+        )
+        if route is not None:
+            board = replay_route(Board(list(bag_order) + list(_BAG2_FILLER)), route)
+            if board is None:
+                raise RouteValidationError(f"setup route {route.name!r} does not replay")
+            masks.add(residue_mask(board))
+            if residue is None:
+                residue = board
+            routes.append(route)
+            covered.append(bag_order)
+        if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
+            clear_legal_locks_cache()
+            print(
+                f"  {pattern_name}: {index + 1}/{len(orderings)} swept, "
+                f"{len(covered)} covered, {time.time() - started:.0f}s",
+                flush=True,
+            )
+    if residue is None:
+        raise RouteValidationError(f"no bag ordering realises the {pattern_name} pattern")
+    if len(masks) != 1:
+        # Cannot fire while build_setup_route demands ``added_cells == pattern``
+        # for every lock: a fixed cell assignment has exactly one residue. Kept
+        # because the completion search is built on that fact -- 840 solves per
+        # pattern instead of 840 per covered ordering -- and because the number
+        # this reports is the evidence for it, not an assumption about it.
+        raise RouteValidationError(
+            f"{pattern_name} pattern produced {len(masks)} distinct residues"
+        )
+    stats = {
+        "orderings_tested": len(orderings),
+        "orderings_solved": len(covered),
+        "rate": len(covered) / len(orderings) if orderings else 0.0,
+        "distinct_residues": len(masks),
+        "residue_mask": masks.pop(),
+        "seconds": round(time.time() - started, 1),
+    }
+    return tuple(routes), tuple(covered), residue, stats
+
+
+def _mirror_ordering(bag_order: str) -> str:
+    return "".join(_PIECE_MIRROR[piece] for piece in bag_order)
+
+
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--bag1-limit",
+        type=int,
+        default=None,
+        help="truncate the bag-1 sweep (smoke runs only; recorded in the coverage JSON)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parse_args(argv)
+    bag1_orderings = _BAG_ORDERINGS
+    if args.bag1_limit is not None:
+        bag1_orderings = bag1_orderings[: args.bag1_limit]
+
+    setup_routes: list[PcRoute] = []
+    completion_routes: list[PcRoute] = []
+    stage1: dict[str, dict] = {}
+    stage2: dict[str, dict] = {}
+    covered_by: dict[str, tuple[str, ...]] = {}
+    started = time.time()
+
+    for pattern_name, pattern in (
+        ("standard", STANDARD_PCO_HOLD_I),
+        ("mirrored", MIRRORED_PCO_HOLD_I),
+    ):
+        print(f"stage 1 [{pattern_name}]: {len(bag1_orderings)} bag-1 orderings", flush=True)
+        routes, covered, residue, stats = _sweep_setup_routes(
+            pattern, pattern_name, bag1_orderings
+        )
+        setup_routes.extend(routes)
+        covered_by[pattern_name] = covered
+        stage1[pattern_name] = stats
+        print(f"stage 1 [{pattern_name}]: {stats}", flush=True)
+
+        print(f"stage 2 [{pattern_name}]: {len(_BAG_ORDERINGS)} bag-2 orderings", flush=True)
+        pattern_completions, completion_stats = build_completion_routes(
+            residue, _BAG_ORDERINGS, name=f"pco-completion-{pattern_name}"
+        )
+        completion_routes.extend(pattern_completions)
+        stage2[pattern_name] = completion_stats
+        print(f"stage 2 [{pattern_name}]: {completion_stats}", flush=True)
+        clear_legal_locks_cache()
+
+    standard = frozenset(covered_by["standard"])
+    mirrored = frozenset(covered_by["mirrored"])
+    combined = standard | mirrored
+    stage1["combined"] = {
+        "orderings_tested": len(bag1_orderings),
+        "orderings_solved": len(combined),
+        "rate": len(combined) / len(bag1_orderings) if bag1_orderings else 0.0,
+        "standard_only": len(standard - mirrored),
+        "mirrored_only": len(mirrored - standard),
+        "both": len(standard & mirrored),
+        # The mirrored assignment is the standard one reflected, so an ordering
+        # it covers must be the piece-swapped image of one the standard covers.
+        # An independent check on the second sweep: the two are computed by
+        # completely different means and must agree.
+        "mirrored_is_piece_swap_of_standard": mirrored
+        == frozenset(_mirror_ordering(order) for order in standard),
+    }
+
+    # What the runtime actually achieves. Setup routes are emitted standard
+    # first, so an ordering both patterns cover commits the standard one; only
+    # the mirrored-only orderings ever reach the mirrored completion rate.
+    # Choosing the setup route happens before bag 2 is visible, so covering an
+    # ordering twice buys nothing at stage 2 -- it is a redundancy, not a hedge.
+    denominator = len(bag1_orderings) or 1
+    product = (
+        len(standard) * stage2["standard"]["orderings_rate"]
+        + len(mirrored - standard) * stage2["mirrored"]["orderings_rate"]
+    ) / denominator
+    coverage = {
+        "schema": "ttr.blitz.pco_route_coverage.v1",
+        "bag1_limit": args.bag1_limit,
+        "truncated": args.bag1_limit is not None,
+        "include_soft_drop": True,
+        "stage1": stage1,
+        "stage2": stage2,
+        "opener_pc_rate": product,
+        "setup_routes": len(setup_routes),
+        "completion_routes": len(completion_routes),
+        "seconds": round(time.time() - started, 1),
+    }
+
+    SETUP_PATH.parent.mkdir(parents=True, exist_ok=True)
+    save_pc_routes_json(tuple(setup_routes), SETUP_PATH)
+    save_pc_routes_json(tuple(completion_routes), COMPLETION_PATH)
+    COVERAGE_PATH.write_text(
+        json.dumps(coverage, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    print(json.dumps(coverage, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
