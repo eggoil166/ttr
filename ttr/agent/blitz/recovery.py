@@ -92,6 +92,16 @@ class RecoveryConfig:
     disable_pc: bool = False  # measurement aid: skip the PC primary path (stage a)
     pc_trigger_height: int = 6
     pc_trigger_max_covered: int = 0
+    # The stage-2 completion gate's own covered-cell budget, deliberately not
+    # pc_trigger_max_covered. That one is a whole-agent knob -- it also gates
+    # the re-entry screen -- and moving it would put the value layer's proven
+    # baseline at risk to fix something only the opener needs. It also cannot
+    # be the right knob here: the PCO residue carries exactly one covered cell
+    # BY CONSTRUCTION (the pocket under the S at (39, 3), mirrored at (39, 6)),
+    # so a budget of zero is unsatisfiable for the only board this gate exists
+    # to admit -- wrong at any threshold, not merely mis-tuned. Default 1 for
+    # that pocket and nothing more.
+    completion_trigger_max_covered: int = 1
     pc_reentry_bridge_locks: int = 2
     pc_reentry_max_states: int = 2_000
     pc_reentry_cooldown: int = 7
@@ -286,6 +296,26 @@ class PcFunnel:
     # malformed routes charges neither miss bucket, so a broken library makes
     # this read a false zero, which is worse than reading high. Assert
     # route_miss_defective == 0 before computing any rate from this.
+    # The stage-2 gate refused the board, so the library was never consulted.
+    # Without this the refusal is invisible: the gate short-circuits ahead of
+    # _commit_library_route, so neither miss bucket is charged and a complete,
+    # correctly keyed library reads exactly like a stage that was never
+    # switched on -- the same false zero the counters around it exist to
+    # prevent, arriving through a different door.
+    #
+    # Charged ONLY when the covered-cell budget is what refused a board that
+    # every other clause admitted. A tall or infeasible stack is not a gate
+    # refusal, it is simply not a residue, and charging those would fire on
+    # most pieces of most games -- leaving the counter nonzero everywhere and
+    # diagnostic nowhere.
+    #
+    # Like route_miss_defective and unlike route_miss_completion this is
+    # recharged per piece rather than latched, so the total reads as
+    # (pieces the gate refused) and NOT as a count of distinct residues.
+    # Read it yes/no, never as a population. Nonzero means the budget is set
+    # below what the committed library needs; it is never expected in a
+    # correctly configured run.
+    route_miss_gated: int = 0
     route_miss_completion: int = 0
     # Neither a coverage gap nor a replay failure: the library handed back a
     # malformed route -- no start_observation (filed under _unkeyed) or no
@@ -356,12 +386,15 @@ def _visible_grid(board, config: RecoveryConfig):
     return grid_from_board_grid(visible.grid)
 
 
-def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
-    """Cheap pre-filter: low + clean AND parity/piece-count feasible."""
+def _grid_is_low_and_feasible(grid, config: RecoveryConfig) -> bool:
+    """Every PC-able clause except the covered-cell budget.
+
+    Split out so a caller with its own budget can tell "this board is no kind of
+    residue" from "this board is a residue my budget refused". Those want
+    opposite reactions and only the second is worth reporting.
+    """
     height = max_height(grid)
     if height > config.pc_trigger_height:
-        return False
-    if covered_cells(grid) > config.pc_trigger_max_covered:
         return False
     return pc_feasible(
         _grid_occupied(grid),
@@ -371,8 +404,33 @@ def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
     )
 
 
+def _grid_is_pc_able(grid, config: RecoveryConfig) -> bool:
+    """Cheap pre-filter: low + clean AND parity/piece-count feasible."""
+    if covered_cells(grid) > config.pc_trigger_max_covered:
+        return False
+    return _grid_is_low_and_feasible(grid, config)
+
+
 def _board_is_pc_able(board, config: RecoveryConfig) -> bool:
     return _grid_is_pc_able(_visible_grid(board, config), config)
+
+
+def _board_admits_completion_lookup(
+    board, config: RecoveryConfig
+) -> tuple[bool, bool]:
+    """Stage-2 gate: return ``(admit, refused_by_covered_budget)``.
+
+    The second flag is the reportable case and is true only when every clause
+    but the covered-cell budget admitted the board -- a residue the budget
+    turned away. A board that fails height or feasibility is refused with both
+    flags false, because nothing is wrong there: it is a stack, not a residue.
+    """
+    grid = _visible_grid(board, config)
+    if not _grid_is_low_and_feasible(grid, config):
+        return False, False
+    if covered_cells(grid) > config.completion_trigger_max_covered:
+        return False, True
+    return True, False
 
 
 def _emit_queued(board, state, config: RecoveryConfig):
@@ -733,14 +791,23 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
     # visible. Where that boundary falls is the setup route's own length and
     # nothing else -- the hold-I PCO places six here and a variant that does
     # not hold its I places seven, so a lock index would be wrong for one of
-    # them. _board_is_pc_able keeps the lookup at the residue: without it this
-    # would re-key the library on every piece for the rest of the game.
+    # them. The gate keeps the lookup at the residue: without it this would
+    # re-key the library on every piece for the rest of the game. It is the
+    # completion gate, NOT _board_is_pc_able -- see
+    # RecoveryConfig.completion_trigger_max_covered for why the shared budget
+    # cannot serve here -- and a board it turns away is reported rather than
+    # dropped silently.
     if (
         not at_empty
         and state.route is None
         and config.completion_route_library is not None
-        and _board_is_pc_able(board, config)
     ):
+        admit, refused_by_budget = _board_admits_completion_lookup(board, config)
+        if refused_by_budget:
+            state.funnel.route_miss_gated += 1
+    else:
+        admit = False
+    if admit:
         emitted, coverage_gap = _commit_library_route(
             board,
             state,

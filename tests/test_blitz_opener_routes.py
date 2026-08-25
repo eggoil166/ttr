@@ -26,6 +26,7 @@ from ttr.agent.blitz.patterns import (
 )
 from ttr.agent.blitz.recovery import (
     RecoveryConfig,
+    _board_admits_completion_lookup,
     _visible_grid,
     RecoveryPolicy,
     _CommitmentState,
@@ -1729,49 +1730,90 @@ class SweepSetupRoutesTest(unittest.TestCase):
 
 
 class ResiduePcGateTest(unittest.TestCase):
-    """What the runtime's PC-able gate has to allow for stage 2 to fire at all.
+    """The gate that decides whether stage 2 ever looks the library up.
 
-    The completion library is only ever consulted when
-    ``_board_is_pc_able(board, config)`` is true at the residue. That gate is a
-    property of RecoveryConfig, not of the library, so the two can be correct
-    separately and still do nothing together -- and they currently do: the
-    default rejects the residue and the lookup never runs, charging no miss
-    counter on the way past, so a wired-up library reads exactly like a stage
-    that was never enabled.
+    The completion library is only consulted when the stage-2 gate admits the
+    board, and that gate is a property of RecoveryConfig, not of the library, so
+    the two can each be correct and still do nothing together. They did: the
+    shared ``pc_trigger_max_covered`` is 0 and the PCO residue carries exactly
+    one covered cell by construction, so a fully generated library was refused
+    on every residue and, because the gate short-circuits ahead of
+    ``_commit_library_route``, charged no counter on the way past.
     """
 
     def _residues(self):
         return (
-            ("standard", residue_board(_PCO_BAG_ORDER)),
+            ("standard", residue_board(_PCO_BAG_ORDER, bag2=_SOLVED_BAG2)),
             (
                 "mirrored",
-                residue_board(_MIRRORED_BAG_ORDER, pattern=MIRRORED_PCO_HOLD_I),
+                residue_board(
+                    _MIRRORED_BAG_ORDER,
+                    pattern=MIRRORED_PCO_HOLD_I,
+                    bag2=_SOLVED_BAG2,
+                ),
             ),
         )
 
+    def _completion_library(self, residue, name):
+        routes, _coverage = build_completion_routes(
+            residue, (_SOLVED_BAG2,), name=name
+        )
+        self.assertTrue(routes)
+        return PcTransitionLibrary(routes)
+
     def test_the_residue_has_exactly_one_covered_cell(self) -> None:
         # The PCO pocket: the cell under the S at (39, 3), mirrored at (39, 6).
-        # It is the whole reason the default gate rejects this board.
+        # It is not incidental -- the pattern puts it there -- so a covered-cell
+        # budget of zero is unsatisfiable for this board at any tuning.
         for label, residue in self._residues():
             with self.subTest(pattern=label):
                 grid = _visible_grid(residue, RecoveryConfig())
                 self.assertEqual(covered_cells(grid), 1)
 
-    def test_the_gate_admits_the_residue_only_above_the_default(self) -> None:
+    def test_the_completion_gate_admits_the_residue_by_default(self) -> None:
+        self.assertEqual(RecoveryConfig().completion_trigger_max_covered, 1)
         for label, residue in self._residues():
             with self.subTest(pattern=label):
-                self.assertEqual(RecoveryConfig().pc_trigger_max_covered, 0)
-                self.assertFalse(_board_is_pc_able(residue, RecoveryConfig()))
-                self.assertTrue(
-                    _board_is_pc_able(
-                        residue, RecoveryConfig(pc_trigger_max_covered=1)
-                    )
+                self.assertEqual(
+                    _board_admits_completion_lookup(residue, RecoveryConfig()),
+                    (True, False),
                 )
 
-    def test_nothing_else_in_the_gate_rejects_the_residue(self) -> None:
-        # Height and piece count both pass, so raising the covered-cell budget
-        # is the only change stage 2 needs -- worth pinning, because a second
-        # blocker would make that fix look like it had done nothing.
+    def test_the_shared_pc_gate_is_left_alone_and_still_refuses(self) -> None:
+        # Deliberate: pc_trigger_max_covered also gates the re-entry screen, and
+        # widening it to serve the opener would move a whole-agent parameter
+        # that the value layer's measured baseline depends on. The scoped budget
+        # is the only thing that changed.
+        self.assertEqual(RecoveryConfig().pc_trigger_max_covered, 0)
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                self.assertFalse(_board_is_pc_able(residue, RecoveryConfig()))
+
+    def test_a_zero_budget_refuses_the_residue_and_says_which_clause(self) -> None:
+        config = RecoveryConfig(completion_trigger_max_covered=0)
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                self.assertEqual(
+                    _board_admits_completion_lookup(residue, config), (False, True)
+                )
+
+    def test_a_board_that_is_no_residue_is_not_reported_as_gated(self) -> None:
+        # Seven rows of holed garbage: refused, but by height, not by the
+        # budget. Reporting these would fire on most pieces of most games and
+        # leave the counter nonzero everywhere and diagnostic nowhere.
+        board = _garbage_board(
+            (".X..X..X.X", "XX.XX.XX.X", "XXXX.XXXXX", "X.XXXXXXXX",
+             "XXXXXX.XXX", "XXX.XXXXXX", "XXXXXXXX.X"),
+            "T,-,OSILZ,1",
+        )
+        self.assertEqual(
+            _board_admits_completion_lookup(board, RecoveryConfig()), (False, False)
+        )
+
+    def test_nothing_but_the_budget_rejects_the_residue(self) -> None:
+        # Height and piece count both pass, so the covered-cell budget was the
+        # only blocker -- worth pinning, because a second one would make the
+        # scoped fix look like it had done nothing.
         for label, residue in self._residues():
             with self.subTest(pattern=label):
                 config = RecoveryConfig()
@@ -1785,3 +1827,48 @@ class ResiduePcGateTest(unittest.TestCase):
                         config.pc_feasibility_mode,
                     )
                 )
+
+    def test_a_refused_residue_charges_the_gate_counter_and_nothing_else(self) -> None:
+        # The whole point of the counter: without it this run is indistinguish-
+        # able from one with no library configured at all.
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                config = RecoveryConfig(
+                    completion_trigger_max_covered=0,
+                    completion_route_library=self._completion_library(residue, label),
+                )
+                state = _CommitmentState()
+
+                self.assertIsNone(_default_pc_hook(residue, config, state))
+
+                self.assertEqual(state.funnel.route_miss_gated, 1)
+                self.assertEqual(state.funnel.route_miss_completion, 0)
+                self.assertEqual(state.funnel.route_miss_unresolvable, 0)
+                self.assertEqual(state.funnel.route_miss_defective, 0)
+
+    def test_the_default_gate_lets_the_completion_route_commit(self) -> None:
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                config = RecoveryConfig(
+                    completion_route_library=self._completion_library(residue, label)
+                )
+                state = _CommitmentState()
+
+                emitted = _default_pc_hook(residue, config, state)
+
+                self.assertIsNotNone(emitted)
+                self.assertEqual(emitted.source, "pc-route")
+                self.assertEqual(state.funnel.route_miss_gated, 0)
+                self.assertEqual(state.funnel.route_commit, 1)
+
+    def test_no_library_configured_charges_no_gate_refusal(self) -> None:
+        # The counter reports a library that was refused, not the absence of one.
+        for label, residue in self._residues():
+            with self.subTest(pattern=label):
+                state = _CommitmentState()
+                _default_pc_hook(
+                    residue,
+                    RecoveryConfig(completion_trigger_max_covered=0),
+                    state,
+                )
+                self.assertEqual(state.funnel.route_miss_gated, 0)
