@@ -67,7 +67,11 @@ from ttr.agent.heuristic import max_height
 from ttr.agent.input_planner import cached_legal_locks, legal_locks
 from ttr.board import BOARD_COLS, BOARD_ROWS, Board, SpinKind
 import ttr.cli
-from ttr.agent.blitz.benchmark import RecoveryBenchmarkSummary, random_blitz_seeds
+from ttr.agent.blitz.benchmark import (
+    RecoveryBenchmarkSummary,
+    RecoverySeedEvaluation,
+    random_blitz_seeds,
+)
 from ttr.agent.blitz.opener_routes import (
     OPENER_COMPLETION_ROUTE_PATH,
     OPENER_ROUTE_COVERAGE_PATH,
@@ -2726,6 +2730,50 @@ class RecoveryCliEntryPointTest(unittest.TestCase):
             code = benchmark_recovery_seeds(_cli_args("--blitz-recovery-seeds", ",,"))
         self.assertEqual(code, 2)
         self.assertIn("--blitz-recovery-seeds", stderr.getvalue())
+
+    def test_a_defective_library_fails_the_run_loudly(self) -> None:
+        # route_miss_defective is charged for a route that is unkeyed or has no
+        # targets, and such a route is dropped BEFORE either miss bucket, so a
+        # malformed library reads exactly like a coverage gap. probe_pc_funnel
+        # refuses to print rates in that case; this command has no rates to
+        # suppress, so it says so and exits non-zero instead.
+        summary = RecoveryBenchmarkSummary(
+            (
+                RecoverySeedEvaluation(
+                    seed=1, score=0, level=1, pieces_placed=1, total_frames=1,
+                    pc_count=0, longest_pc_streak=0, bag_pc_fraction=0.0,
+                    bridge_overhead=0.0, wall_seconds=0.0, source_counts=(),
+                    pc_funnel=(("route_miss_defective", 3),),
+                ),
+            )
+        )
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch(
+            "ttr.agent.blitz.benchmark.run_recovery_benchmark", return_value=summary
+        ), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = benchmark_recovery_seeds(_cli_args("--blitz-recovery-seeds", "1"))
+        self.assertEqual(code, 1)
+        self.assertIn("route_miss_defective=3", stderr.getvalue())
+
+    def test_a_clean_run_exits_zero(self) -> None:
+        # The negative half: without it the gate above could be an unconditional
+        # failure and both tests would still pass.
+        summary = RecoveryBenchmarkSummary(
+            (
+                RecoverySeedEvaluation(
+                    seed=1, score=0, level=1, pieces_placed=1, total_frames=1,
+                    pc_count=0, longest_pc_streak=0, bag_pc_fraction=0.0,
+                    bridge_overhead=0.0, wall_seconds=0.0, source_counts=(),
+                    pc_funnel=(("route_miss_defective", 0), ("route_commit", 2)),
+                ),
+            )
+        )
+        with mock.patch(
+            "ttr.agent.blitz.benchmark.run_recovery_benchmark", return_value=summary
+        ), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                benchmark_recovery_seeds(_cli_args("--blitz-recovery-seeds", "1")), 0
+            )
 
     def test_main_dispatches_to_the_recovery_benchmark(self) -> None:
         # The flag existing and the flag being reachable are different facts.

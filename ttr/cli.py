@@ -472,6 +472,20 @@ def benchmark_recovery_seeds(args: argparse.Namespace) -> int:
             funnel[key] = funnel.get(key, 0) + value
     if funnel:
         print(f"PC funnel (summed) {dict(sorted(funnel.items()))}")
+    if funnel.get("route_miss_defective"):
+        # The gate, not a caveat. A defective route -- unkeyed, or with no
+        # targets -- is dropped before either miss bucket is charged, so a
+        # malformed library reads as a coverage gap rather than as an error,
+        # and every rate computed from this run would be a false zero. Loud,
+        # and a non-zero exit, because the line above is easy to skim past.
+        print(
+            f"error: route_miss_defective={funnel['route_miss_defective']}: the "
+            "route library is malformed. No coverage rate from this run is "
+            "meaningful. (The count is defective entries x lookups that saw "
+            "them, so read it yes/no, not as a population.)",
+            file=sys.stderr,
+        )
+        return 1
     return 0 if summary.seed_count else 1
 
 
