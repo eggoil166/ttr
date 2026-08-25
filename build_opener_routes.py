@@ -30,10 +30,25 @@ Two libraries come out of this, both committed:
   every key; the runtime tells them apart by replaying to empty
   (``_commit_library_route(..., require_all_clear=True)``).
 
-Both stages hold the I on the first piece, so every route in both libraries
-places at least one piece out of hold. Under ``RecoveryConfig.allow_hold=False``
-nothing here resolves and the libraries are silently inert -- they are built for
-the hold-enabled configuration and only for it.
+Both libraries are built for the hold-enabled configuration, but under
+``RecoveryConfig.allow_hold=False`` they are *partially live*, not inert.
+Counted on the committed artefacts: 41 of the 2128 setup routes and 678 of the
+8604 completion routes use no hold on any target. What that configuration
+actually does:
+
+* Stage 1 runs, and wastes six pieces doing it. Those 41 hold-free setup routes
+  resolve end to end and place all six of their pieces, landing on a residue
+  observed as ``(current='I', hold=None, next_queue_bag_index=0)`` -- which no
+  completion route is keyed to. See ``HoldFreeSetupRouteDefectTest``.
+* The other 2087 setup routes die at their first hold-using target. 960 of them
+  carry it at index 0, so they never emit and never charge ``route_commit``;
+  the remaining 1127 place one to five pieces and then charge ``route_bail``.
+* Stage 2 is dead outright, the 678 hold-free completions included: every
+  completion route is keyed ``(hold='I', next_queue_bag_index=1)``, and a run
+  that never holds cannot present that observation.
+
+So the failure mode to expect under ``allow_hold=False`` is not silence. It is
+partial stage-1 execution that can never complete, plus bails.
 """
 
 from __future__ import annotations
@@ -370,15 +385,26 @@ def _sweep_setup_routes(
     pattern: Pattern,
     pattern_name: str,
     orderings: Sequence[str],
-) -> tuple[tuple[PcRoute, ...], tuple[str, ...], Board, dict]:
+) -> tuple[tuple[PcRoute, ...], tuple[str, ...], tuple[str, ...], Board, dict]:
     """Build every setup route ``pattern`` admits over ``orderings``.
 
     Also proves the residue is unique: every covered ordering is replayed and
     its mask compared, so "one residue per pattern" is a measured fact here
     rather than an assumption the completion search rests on.
+
+    Returns the routes, every covered ordering, the *keyable* subset of those
+    orderings, the residue the completion search is solved against, and stats.
+    Covered and keyable differ: a route whose DFS solution consumed the queue's
+    first six pieces in arrival order never picks the I up, so it lands on the
+    same cells but observes ``(current='I', hold=None, next_queue_bag_index=0)``
+    while every completion route is keyed ``(hold='I', ..._bag_index=1)``. Such
+    a route is emitted -- it is a real six-lock realisation of the pattern -- but
+    it converts at stage 2 with probability zero, so it must not count towards
+    the opener rate and must never be the ordering the residue is taken from.
     """
     routes: list[PcRoute] = []
     covered: list[str] = []
+    keyable: list[str] = []
     residue: Board | None = None
     masks: set[int] = set()
     started = time.time()
@@ -391,8 +417,21 @@ def _sweep_setup_routes(
             if board is None:
                 raise RouteValidationError(f"setup route {route.name!r} does not replay")
             masks.add(residue_mask(board))
-            if residue is None:
-                residue = board
+            observation = _route_observation(board)
+            if observation.hold == "I" and observation.next_queue_bag_index == 1:
+                keyable.append(bag_order)
+                # The residue keys the ENTIRE stage-2 library -- 4302 routes per
+                # pattern, all carrying whatever observation this one board
+                # presents. Taken from a stranded route instead, every
+                # completion would be keyed (hold=None, bag_index=0) and the
+                # whole stage-2 library would be unreachable from any
+                # hold-using setup route: a silently empty opener, generated
+                # over two and a half hours. Filtered rather than asserted-on
+                # after the fact, and raised below if nothing qualifies --
+                # ``python -O`` strips assert, and this has to hold in every run
+                # that writes a library, not only in debug ones.
+                if residue is None:
+                    residue = board
             routes.append(route)
             covered.append(bag_order)
         if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
@@ -402,8 +441,13 @@ def _sweep_setup_routes(
                 f"{len(covered)} covered, {time.time() - started:.0f}s",
                 flush=True,
             )
-    if residue is None:
+    if not covered:
         raise RouteValidationError(f"no bag ordering realises the {pattern_name} pattern")
+    if residue is None:
+        raise RouteValidationError(
+            f"every {pattern_name} setup route strands its own residue: no covered "
+            "ordering observes (hold='I', next_queue_bag_index=1)"
+        )
     if len(masks) != 1:
         # Cannot fire while build_setup_route demands ``added_cells == pattern``
         # for every lock: a fixed cell assignment has exactly one residue. Kept
@@ -417,11 +461,16 @@ def _sweep_setup_routes(
         "orderings_tested": len(orderings),
         "orderings_solved": len(covered),
         "rate": len(covered) / len(orderings) if orderings else 0.0,
+        # Covered but not keyable: emitted, executable, and worth zero at stage
+        # 2. The difference is the whole gap between the rate this file used to
+        # report and the rate the library delivers.
+        "orderings_keyable": len(keyable),
+        "orderings_stranded": len(covered) - len(keyable),
         "distinct_residues": len(masks),
         "residue_mask": masks.pop(),
         "seconds": round(time.time() - started, 1),
     }
-    return tuple(routes), tuple(covered), residue, stats
+    return tuple(routes), tuple(covered), tuple(keyable), residue, stats
 
 
 def _mirror_ordering(bag_order: str) -> str:
@@ -481,6 +530,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     stage1: dict[str, dict] = {}
     stage2: dict[str, dict] = {}
     covered_by: dict[str, tuple[str, ...]] = {}
+    keyable_by: dict[str, tuple[str, ...]] = {}
     started = time.time()
 
     for pattern_name, pattern in (
@@ -488,11 +538,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("mirrored", MIRRORED_PCO_HOLD_I),
     ):
         print(f"stage 1 [{pattern_name}]: {len(bag1_orderings)} bag-1 orderings", flush=True)
-        routes, covered, residue, stats = _sweep_setup_routes(
+        routes, covered, keyable, residue, stats = _sweep_setup_routes(
             pattern, pattern_name, bag1_orderings
         )
         setup_routes.extend(routes)
         covered_by[pattern_name] = covered
+        keyable_by[pattern_name] = keyable
         stage1[pattern_name] = stats
         print(f"stage 1 [{pattern_name}]: {stats}", flush=True)
 
@@ -507,11 +558,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     standard = frozenset(covered_by["standard"])
     mirrored = frozenset(covered_by["mirrored"])
+    standard_keyable = frozenset(keyable_by["standard"])
+    mirrored_keyable = frozenset(keyable_by["mirrored"])
     combined = standard | mirrored
+    # What the runtime can actually convert. Setup routes are emitted standard
+    # first, so an ordering both patterns cover commits the STANDARD route --
+    # which is why this is `mirrored_keyable - standard` and not
+    # `mirrored_keyable - standard_keyable`: a stranded standard route is
+    # committed ahead of a keyable mirrored one and the ordering still converts
+    # at zero.
+    converts = standard_keyable | (mirrored_keyable - standard)
     stage1["combined"] = {
         "orderings_tested": len(bag1_orderings),
         "orderings_solved": len(combined),
         "rate": len(combined) / len(bag1_orderings) if bag1_orderings else 0.0,
+        "orderings_keyable": len(converts),
+        "keyable_rate": len(converts) / len(bag1_orderings) if bag1_orderings else 0.0,
         "standard_only": len(standard - mirrored),
         "mirrored_only": len(mirrored - standard),
         "both": len(standard & mirrored),
@@ -528,10 +590,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     # the mirrored-only orderings ever reach the mirrored completion rate.
     # Choosing the setup route happens before bag 2 is visible, so covering an
     # ordering twice buys nothing at stage 2 -- it is a redundancy, not a hedge.
+    #
+    # Keyable, not merely covered. A stranded setup route commits, places all
+    # six pieces and then converts at zero because no completion is keyed to the
+    # observation it leaves, so counting it at stage 2's rate overstates the
+    # opener. That is exactly what the 0.32787981859410426 written into the
+    # committed coverage file was: 1936 covered orderings at 4302/5040, where
+    # the library delivers 1895 keyable ones at 4302/5040 = 0.3209360827664399.
     denominator = len(bag1_orderings) or 1
     product = (
-        len(standard) * stage2["standard"]["orderings_rate"]
-        + len(mirrored - standard) * stage2["mirrored"]["orderings_rate"]
+        len(standard_keyable) * stage2["standard"]["orderings_rate"]
+        + len(mirrored_keyable - standard) * stage2["mirrored"]["orderings_rate"]
     ) / denominator
     coverage = {
         "schema": "ttr.blitz.pco_route_coverage.v1",
@@ -542,6 +611,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "stage2": stage2,
         "opener_pc_rate": product,
         "setup_routes": len(setup_routes),
+        # Setup routes that never pick the I up, so the residue they leave is
+        # keyed to nothing in the completion library. They are counted in
+        # setup_routes and excluded from opener_pc_rate; a nonzero value here is
+        # what makes those two disagree.
+        "stage1_stranded_routes": len(setup_routes)
+        - sum(len(orders) for orders in keyable_by.values()),
         "completion_routes": len(completion_routes),
         "seconds": round(time.time() - started, 1),
     }

@@ -243,9 +243,54 @@ class PcFunnel:
     lead_pieces: int = 0
     reentry_complete: int = 0
     reentry_bail: int = 0
+    # A library route was committed AND its first target emitted. Charged from
+    # the single site both stages share (_commit_library_route), so a full
+    # opener charges it twice: once for the six-lock setup, once for the
+    # four-lock completion. A candidate rejected at commit time -- first target
+    # will not resolve -- is not counted here; it lands in
+    # route_miss_unresolvable instead.
+    #
+    # NOT A STAGE-1 RATE OVER A FULL GAME, despite being the counter
+    # route_miss_setup's comment points at. Stage 1's lookup fires at EVERY
+    # empty board, and next_queue_bag_index is `pieces_dealt % 7` -- a cycling
+    # bag phase, not an "is this still the opener" flag -- so any mid-game
+    # all-clear that lands at phase 1 with an empty hold commits a setup route
+    # and charges this. Over a whole game it therefore carries the very
+    # whole-game inversion the neighbouring comment exists to warn about: it
+    # counts every bag-phase-1 all-clear commit, not the opener's.
+    #
+    # It is a stage-1 signal only as a yes/no (`route_commit > 0`) and only
+    # inside an OPENER-SCOPED WINDOW. The 400-seed measurement read it soundly
+    # because `--max-pieces 12` truncated every game to one opener; run the same
+    # read over full games and it is meaningless.
     route_commit: int = 0
+    # Targets emitted from a committed route, summed over every route and both
+    # stages. A workload total, NOT a population: a route abandoned after two
+    # targets contributes 2 and a six-lock setup that finished contributes 6, so
+    # dividing by route_commit gives neither a route length nor a completion
+    # rate.
     route_pieces: int = 0
+    # A route was still committed when the board reached empty. Charged from
+    # _default_pc_hook's empty-board branch, so it means "a route was in flight
+    # at the all-clear" and NOT "the route ran out of targets": a route that
+    # clears early, with targets to spare, charges this and is dropped so it
+    # cannot drain the rest onto a fresh board.
     route_complete: int = 0
+    # A LIVE route was abandoned mid-execution: the next target would not
+    # resolve on the board, or the board did not advance the way the route
+    # expected. NOT charged when a route merely runs out of targets, and NOT
+    # charged for a commit-time rejection -- _commit_library_route saves and
+    # restores this count around each candidate so a route that never emitted
+    # cannot read as a mid-execution abandonment.
+    #
+    # route_commit != route_complete + route_bail, and the residual is not a
+    # leak. A route that exhausts its targets on a NON-EMPTY board is dropped by
+    # _emit_route's `route_index >= len(route.targets)` branch with no counter
+    # at all -- and that drop is the legitimate stage-1 -> stage-2 handoff: the
+    # six-lock setup finishes, the board is a residue rather than empty, and the
+    # next piece's lookup keys a completion. The residual is therefore about the
+    # number of setup routes that ran to their last target, plus at most one
+    # route still in flight when the game ended. Read it as that, not as loss.
     route_bail: int = 0
     # Stage-1 and stage-2 misses are never summed: a stage-2 miss is the
     # PCO's genuine ~15% failure rate, while a stage-1 miss is a gap in the
@@ -259,8 +304,10 @@ class PcFunnel:
     # seeds: charged 1 on all 126 seeds whose opener completed, and 0 on 26 of
     # the 27 seeds whose stage-1 route committed and then found no completion.
     # Reading "route_miss_setup >= 1" as "the opener had no route" gives the
-    # wrong answer on every success. Derive the stage-1 rate from route_commit
-    # instead; the un-conditioned ratio of this counter to seeds is meaningless.
+    # wrong answer on every success. Derive the stage-1 signal from
+    # `route_commit > 0` instead -- but only over an OPENER-SCOPED window, since
+    # route_commit carries the same whole-game inversion for the same reason
+    # (see it). The un-conditioned ratio of this counter to seeds is meaningless.
     route_miss_setup: int = 0
     # Split out of route_miss_setup, which conflated two causes demanding
     # opposite fixes. A setup miss is a coverage gap: the library holds no
@@ -767,9 +814,12 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         # not keep draining its remaining targets onto a fresh board.
         if state.route is not None:
             state.funnel.route_complete += 1
-        state.route = None
-        state.route_index = 0
-        state.route_lock_count = None
+        # Not an inline clear: the commitment is three fields today and the
+        # recommended follow-up (a board or mask key on PcRoute) makes it four.
+        # _drop_route(state) with bail=False sets exactly these three and
+        # charges nothing, so this is behaviourally identical and stays that way
+        # when the commitment grows.
+        _drop_route(state)
         # The residue is gone, so the next one may charge again. This also
         # covers a stage-1 commit, which can only happen from right here.
         state.completion_missed = False

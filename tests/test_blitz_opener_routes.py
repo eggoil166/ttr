@@ -1729,7 +1729,7 @@ class BuildCompletionRoutesTest(unittest.TestCase):
 
 class SweepSetupRoutesTest(unittest.TestCase):
     def test_keeps_the_orderings_the_pattern_realises_and_drops_the_rest(self) -> None:
-        routes, covered, _residue, stats = _sweep_setup_routes(
+        routes, covered, keyable, _residue, stats = _sweep_setup_routes(
             STANDARD_PCO_HOLD_I,
             "standard",
             (_PCO_BAG_ORDER, "ISZLOTJ", _SECOND_PCO_BAG_ORDER),
@@ -1738,17 +1738,29 @@ class SweepSetupRoutesTest(unittest.TestCase):
         self.assertEqual(len(routes), 2)
         self.assertEqual(stats["orderings_tested"], 3)
         self.assertEqual(stats["orderings_solved"], 2)
+        # Covered and keyable coincide only when no route stranded its residue.
+        # They are reported separately because the opener rate is computed from
+        # the second, and the committed sweep found 41 that differ.
+        self.assertEqual(keyable, covered)
+        self.assertEqual(stats["orderings_keyable"], 2)
+        self.assertEqual(stats["orderings_stranded"], 0)
 
     def test_reports_the_one_residue_its_routes_all_land_on(self) -> None:
         # The completion search rests on this: one residue per pattern, so one
         # solve per bag-2 prefix instead of one per covered ordering. It is
         # measured over the sweep, not assumed, and the reported mask is the
         # one the completions are actually solved against.
-        _routes, _covered, residue, stats = _sweep_setup_routes(
+        _routes, _covered, _keyable, residue, stats = _sweep_setup_routes(
             STANDARD_PCO_HOLD_I, "standard", (_PCO_BAG_ORDER, _SECOND_PCO_BAG_ORDER)
         )
         self.assertEqual(stats["distinct_residues"], 1)
         self.assertEqual(stats["residue_mask"], residue_mask(residue))
+        # And it is a residue stage 2 can key. Taking it from a stranded route
+        # would key all 4302 completions to an observation no hold-using setup
+        # route can present -- the whole stage-2 library unreachable, generated
+        # over two and a half hours, with nothing raising.
+        observation = _route_observation(residue)
+        self.assertEqual((observation.hold, observation.next_queue_bag_index), ("I", 1))
 
     def test_raises_when_no_ordering_realises_the_pattern(self) -> None:
         # Returning an empty sweep would hand main() no residue and it would
@@ -1962,7 +1974,7 @@ class MainWiringTest(unittest.TestCase):
 
         def fake_sweep(pattern, pattern_name, orderings):
             swept.append(tuple(orderings))
-            return (), ("IJLOSTZ",), None, {"orderings_solved": 1}
+            return (), ("IJLOSTZ",), ("IJLOSTZ",), None, {"orderings_solved": 1}
 
         def fake_completions(residue, orderings, *, name):
             completed.append(tuple(orderings))
@@ -2318,12 +2330,30 @@ class HoldFreeSetupRouteDefectTest(unittest.TestCase):
 
     Worth 0.69 points of opener PC rate: the exact library rate is
     1895/5040 x 4302/5040 = 32.09%, not the 1936/5040 x 4302/5040 = 32.79% the
-    coverage metadata implies.
+    coverage metadata used to imply.
 
-    This test pins the defect rather than fixing it -- emitting a third keying
-    family is new scope. **If it fails because the count fell, the generator was
-    fixed: update the number here, `data/blitz/pco_route_coverage.json`'s
-    implied rate, and the task-9 report's exact figure.**
+    **All 41 are recoverable by route selection alone, and the completion
+    library does not change.** Verified by exhausting ``build_setup_route``'s
+    own DFS over all 41 orderings under their own pattern, with bag 2
+    ``TZSOLJI`` so a bag-2 I cannot masquerade as the held one, accepting only
+    solutions whose residue observation is exactly ``(hold='I',
+    next_queue_bag_index=1)``: **41/41** admit a hold-using solution. There is
+    no third keying family to emit and no new completion population to solve.
+    The fix is one predicate at the DFS base case -- ``if not remaining:`` must
+    additionally require ``_route_observation(state).hold == 'I'`` -- plus a
+    stage-1 regeneration, roughly 80 minutes.
+
+    An earlier note in the task-9 report claimed "14 of the 41 have a
+    hold-using mirror, the other 27 need new solving". Both halves were wrong.
+    34 of the 41 have mirrors that are ALSO hold-free and only 7 have a
+    hold-using mirror partner; 14 was the symmetric difference. The mirror
+    argument is moot either way -- the DFS answers the question directly.
+
+    Deferred rather than fixed here because applying it regenerates a committed
+    17.9 MB artefact, which is the commissioner's call, not this branch's.
+    **If this fails because the count fell, the generator was fixed: update the
+    number here, `data/blitz/pco_route_coverage.json`'s `opener_pc_rate` and
+    `stage1_stranded_routes`, and the task-9 report's exact figure.**
     """
 
     HOLD_FREE_ROUTES = 41
