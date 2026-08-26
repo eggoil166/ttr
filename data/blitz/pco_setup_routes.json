@@ -17904,18 +17904,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 2,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -17924,7 +17912,19 @@
           "piece": "S",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -18639,18 +18639,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "J",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 0,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -18659,7 +18647,7 @@
           "piece": "T",
           "rot": 1,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -18672,6 +18660,18 @@
           "rot": 0,
           "row": 37,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "J",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -19232,18 +19232,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -19252,7 +19240,19 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -20311,18 +20311,6 @@
         },
         {
           "cleared": 0,
-          "col": 2,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -20331,7 +20319,19 @@
           "piece": "Z",
           "rot": 0,
           "row": 37,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 2,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -21307,18 +21307,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "J",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 2,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -21327,7 +21315,19 @@
           "piece": "S",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "J",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -21473,18 +21473,6 @@
         },
         {
           "cleared": 0,
-          "col": 2,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -21493,7 +21481,19 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 2,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -24034,18 +24034,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "J",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 0,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -24054,7 +24042,7 @@
           "piece": "T",
           "rot": 1,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -24067,6 +24055,18 @@
           "rot": 0,
           "row": 37,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "J",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -24627,18 +24627,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -24647,7 +24635,19 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -26192,18 +26192,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -26212,7 +26200,19 @@
           "piece": "O",
           "rot": 0,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -26224,7 +26224,7 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
         }
       ]
     },
@@ -32927,18 +32927,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "J",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 2,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -32947,7 +32935,19 @@
           "piece": "S",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "J",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -33093,18 +33093,6 @@
         },
         {
           "cleared": 0,
-          "col": 2,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -33113,7 +33101,19 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 2,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -33413,18 +33413,6 @@
         },
         {
           "cleared": 0,
-          "col": 2,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -33433,7 +33421,7 @@
           "piece": "O",
           "rot": 0,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -33446,6 +33434,18 @@
           "rot": 2,
           "row": 36,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 2,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -51590,18 +51590,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "J",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 0,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -51610,7 +51598,7 @@
           "piece": "T",
           "rot": 1,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -51623,6 +51611,18 @@
           "rot": 0,
           "row": 37,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "J",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -52183,18 +52183,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -52203,7 +52191,19 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -53748,18 +53748,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -53768,7 +53756,19 @@
           "piece": "O",
           "rot": 0,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -53780,7 +53780,7 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
         }
       ]
     },
@@ -59463,18 +59463,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -59483,7 +59471,7 @@
           "piece": "L",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -59499,6 +59487,18 @@
         },
         {
           "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -59507,7 +59507,7 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
         }
       ]
     },
@@ -78992,18 +78992,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "J",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 2,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -79012,7 +79000,19 @@
           "piece": "S",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "J",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -79158,18 +79158,6 @@
         },
         {
           "cleared": 0,
-          "col": 2,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -79178,7 +79166,19 @@
           "piece": "J",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 2,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -79478,18 +79478,6 @@
         },
         {
           "cleared": 0,
-          "col": 2,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -79498,7 +79486,7 @@
           "piece": "O",
           "rot": 0,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -79511,6 +79499,18 @@
           "rot": 2,
           "row": 36,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 2,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -80628,18 +80628,6 @@
         },
         {
           "cleared": 0,
-          "col": 2,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -80648,7 +80636,7 @@
           "piece": "L",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -80673,6 +80661,18 @@
           "rot": 2,
           "row": 36,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 2,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -100489,18 +100489,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -100509,7 +100497,19 @@
           "piece": "Z",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -102813,18 +102813,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -102833,7 +102821,19 @@
           "piece": "Z",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -102979,18 +102979,6 @@
         },
         {
           "cleared": 0,
-          "col": 7,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -102999,7 +102987,19 @@
           "piece": "S",
           "rot": 0,
           "row": 37,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 7,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -103311,18 +103311,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -103331,7 +103319,19 @@
           "piece": "Z",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -103477,18 +103477,6 @@
         },
         {
           "cleared": 0,
-          "col": 7,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -103497,7 +103485,19 @@
           "piece": "L",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 7,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -104544,18 +104544,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 9,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -104564,7 +104552,7 @@
           "piece": "T",
           "rot": 3,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -104577,6 +104565,18 @@
           "rot": 0,
           "row": 37,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -105137,18 +105137,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -105157,7 +105145,19 @@
           "piece": "S",
           "rot": 0,
           "row": 37,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -105303,18 +105303,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -105323,7 +105311,19 @@
           "piece": "L",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -113022,18 +113022,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -113042,7 +113030,19 @@
           "piece": "Z",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -113188,18 +113188,6 @@
         },
         {
           "cleared": 0,
-          "col": 7,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -113208,7 +113196,19 @@
           "piece": "L",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 7,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -116496,18 +116496,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 9,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -116516,7 +116504,7 @@
           "piece": "T",
           "rot": 3,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -116529,6 +116517,18 @@
           "rot": 0,
           "row": 37,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -117089,18 +117089,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -117109,7 +117097,19 @@
           "piece": "S",
           "rot": 0,
           "row": 37,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -117255,18 +117255,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -117275,7 +117263,19 @@
           "piece": "L",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -119152,18 +119152,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -119172,7 +119160,7 @@
           "piece": "O",
           "rot": 0,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -119185,6 +119173,18 @@
           "rot": 2,
           "row": 36,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -158506,18 +158506,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 7,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -158526,7 +158514,19 @@
           "piece": "Z",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -158672,18 +158672,6 @@
         },
         {
           "cleared": 0,
-          "col": 7,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "Z",
-          "rot": 0,
-          "row": 39,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -158692,7 +158680,19 @@
           "piece": "L",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 7,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "Z",
+          "rot": 0,
+          "row": 39,
+          "used_hold": true
         }
       ]
     },
@@ -166462,18 +166462,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 9,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -166482,7 +166470,7 @@
           "piece": "T",
           "rot": 3,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -166495,6 +166483,18 @@
           "rot": 0,
           "row": 37,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -167055,18 +167055,6 @@
         },
         {
           "cleared": 0,
-          "col": 1,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "L",
-          "rot": 2,
-          "row": 36,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 8,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -167075,7 +167063,19 @@
           "piece": "S",
           "rot": 0,
           "row": 37,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 1,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "L",
+          "rot": 2,
+          "row": 36,
+          "used_hold": true
         }
       ]
     },
@@ -167221,18 +167221,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -167241,7 +167229,19 @@
           "piece": "L",
           "rot": 2,
           "row": 36,
-          "used_hold": false
+          "used_hold": true
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -169118,18 +169118,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -169138,7 +169126,7 @@
           "piece": "O",
           "rot": 0,
           "row": 38,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -169151,6 +169139,18 @@
           "rot": 2,
           "row": 36,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },
@@ -176327,18 +176327,6 @@
         },
         {
           "cleared": 0,
-          "col": 8,
-          "expected_hard_drop_cells": null,
-          "expected_score_delta": null,
-          "expected_soft_drop_cells": null,
-          "expected_spin_kind": "none",
-          "piece": "S",
-          "rot": 0,
-          "row": 37,
-          "used_hold": false
-        },
-        {
-          "cleared": 0,
           "col": 1,
           "expected_hard_drop_cells": null,
           "expected_score_delta": null,
@@ -176347,7 +176335,7 @@
           "piece": "J",
           "rot": 0,
           "row": 39,
-          "used_hold": false
+          "used_hold": true
         },
         {
           "cleared": 0,
@@ -176372,6 +176360,18 @@
           "rot": 2,
           "row": 36,
           "used_hold": false
+        },
+        {
+          "cleared": 0,
+          "col": 8,
+          "expected_hard_drop_cells": null,
+          "expected_score_delta": null,
+          "expected_soft_drop_cells": null,
+          "expected_spin_kind": "none",
+          "piece": "S",
+          "rot": 0,
+          "row": 37,
+          "used_hold": true
         }
       ]
     },

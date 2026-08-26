@@ -3,8 +3,16 @@
 Run once; the JSON output is committed to git and loaded at play time. This
 script is never invoked during play.
 
-    py -3 build_opener_routes.py                  # the real sweep, ~2.5 hours
-    py -3 build_opener_routes.py --bag1-limit 60  # smoke run, ~2 minutes
+    py -3 build_opener_routes.py                   # the real sweep, ~2.5 hours
+    py -3 build_opener_routes.py --bag1-limit 300  # smoke run, ~7 minutes
+
+NOT ``--bag1-limit 60``, which this file used to advertise: none of the first 60
+permutations of ``IJLOSTZ`` realises either assignment, so the run dies four
+seconds in on ``no bag ordering realises the standard pattern`` -- a real
+failure message for a healthy generator. The orderings are enumerated in
+``itertools.permutations`` order, which front-loads bags beginning ``IJ``, and
+the first covered one is well past 60. 300 covers 30 orderings per pattern and
+exercises every stage.
 
 The sweep is long and memory-hungry (``cached_legal_locks`` retains whole
 boards), so run it backgrounded -- and detached, not merely in the shell's
@@ -30,25 +38,25 @@ Two libraries come out of this, both committed:
   every key; the runtime tells them apart by replaying to empty
   (``_commit_library_route(..., require_all_clear=True)``).
 
-Both libraries are built for the hold-enabled configuration, but under
-``RecoveryConfig.allow_hold=False`` they are *partially live*, not inert.
-Counted on the committed artefacts: 41 of the 2128 setup routes and 678 of the
-8604 completion routes use no hold on any target. What that configuration
-actually does:
+Both libraries are built for the hold-enabled configuration, and under
+``RecoveryConfig.allow_hold=False`` neither can complete. Counted on the
+committed artefacts, every one of the 2128 setup routes now uses hold on at
+least one target -- that is enforced by ``require_hold`` at the DFS base case,
+because a setup route that never picks the I up leaves a residue no completion
+is keyed to. What ``allow_hold=False`` actually does:
 
-* Stage 1 runs, and wastes six pieces doing it. Those 41 hold-free setup routes
-  resolve end to end and place all six of their pieces, landing on a residue
-  observed as ``(current='I', hold=None, next_queue_bag_index=0)`` -- which no
-  completion route is keyed to. See ``HoldFreeSetupRouteDefectTest``.
-* The other 2087 setup routes die at their first hold-using target. 960 of them
-  carry it at index 0, so they never emit and never charge ``route_commit``;
-  the remaining 1127 place one to five pieces and then charge ``route_bail``.
+* Every setup route dies at its first hold-using target. 960 carry it at
+  index 0, so they never emit and never charge ``route_commit``; the remaining
+  1168 place one to five pieces and then charge ``route_bail``.
 * Stage 2 is dead outright, the 678 hold-free completions included: every
   completion route is keyed ``(hold='I', next_queue_bag_index=1)``, and a run
   that never holds cannot present that observation.
 
 So the failure mode to expect under ``allow_hold=False`` is not silence. It is
-partial stage-1 execution that can never complete, plus bails.
+partial stage-1 execution that can never complete, plus bails. It was worse
+before the ``require_hold`` fix: 41 setup routes used no hold at all, ran end
+to end, and stranded their own residue even with hold ENABLED. See
+``NoStrandedSetupRouteTest``.
 """
 
 from __future__ import annotations

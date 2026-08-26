@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -2352,47 +2353,29 @@ class ProbeHarnessTest(unittest.TestCase):
         self.assertIn("summed funnel:", out)
 
 
-class HoldFreeSetupRouteDefectTest(unittest.TestCase):
-    """A KNOWN, DEFERRED defect in the committed setup library.
+class NoStrandedSetupRouteTest(unittest.TestCase):
+    """Every committed setup route leaves a residue stage 2 can key.
 
-    41 of the 2128 setup routes never use hold. The pattern places six pieces
-    and holds the I; when the DFS finds a six-lock solution that consumes the
-    queue's first six pieces in order, the I arrives as *current* with hold
-    still empty. That residue keys as ``(current='I', hold=None,
-    next_queue_bag_index=0)``, while all 8604 completion routes carry
-    ``(hold='I', next_queue_bag_index=1)``, and
-    ``_compatible_start_observation`` rejects the mismatch outright. The
-    completion exists and would run; the key cannot reach it.
+    This was ``HoldFreeSetupRouteDefectTest``, which pinned the opposite: 41 of
+    the 2128 setup routes realised their pattern without ever picking the I up,
+    leaving a residue observed as ``(current='I', hold=None,
+    next_queue_bag_index=0)`` while all 8604 completion routes carry
+    ``(hold='I', bag_index=1)``. ``_compatible_start_observation`` compares
+    ``next_queue_bag_index`` for equality, so those routes ran all six of their
+    pieces and converted at stage 2 with probability zero -- worth 0.69 points
+    of opener PC rate.
 
-    Worth 0.69 points of opener PC rate: the exact library rate is
-    1895/5040 x 4302/5040 = 32.09%, not the 1936/5040 x 4302/5040 = 32.79% the
-    coverage metadata used to imply.
+    ``build_setup_route``'s DFS now refuses that realisation at its base case
+    and backtracks to the hold-using one, which all 41 orderings had. The
+    library was regenerated; the completion library did not change, because
+    stage 2's only inputs are the residue mask and its bag index and neither
+    moved.
 
-    **All 41 are recoverable by route selection alone, and the completion
-    library does not change.** Verified by exhausting ``build_setup_route``'s
-    own DFS over all 41 orderings under their own pattern, with bag 2
-    ``TZSOLJI`` so a bag-2 I cannot masquerade as the held one, accepting only
-    solutions whose residue observation is exactly ``(hold='I',
-    next_queue_bag_index=1)``: **41/41** admit a hold-using solution. There is
-    no third keying family to emit and no new completion population to solve.
-    The fix is one predicate at the DFS base case -- ``if not remaining:`` must
-    additionally require ``_route_observation(state).hold == 'I'`` -- plus a
-    stage-1 regeneration, roughly 80 minutes.
-
-    An earlier note in the task-9 report claimed "14 of the 41 have a
-    hold-using mirror, the other 27 need new solving". Both halves were wrong.
-    34 of the 41 have mirrors that are ALSO hold-free and only 7 have a
-    hold-using mirror partner; 14 was the symmetric difference. The mirror
-    argument is moot either way -- the DFS answers the question directly.
-
-    Deferred rather than fixed here because applying it regenerates a committed
-    17.9 MB artefact, which is the commissioner's call, not this branch's.
-    **If this fails because the count fell, the generator was fixed: update the
-    number here, `data/blitz/pco_route_coverage.json`'s `opener_pc_rate` and
-    `stage1_stranded_routes`, and the task-9 report's exact figure.**
+    **If any of these fails, the generator regressed or the library was
+    rebuilt from a generator that had.** The stranded routes are silent in
+    every counter the funnel exposes: they commit, they emit six targets, and
+    then the residue simply matches nothing.
     """
-
-    HOLD_FREE_ROUTES = 41
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -2406,55 +2389,77 @@ class HoldFreeSetupRouteDefectTest(unittest.TestCase):
             if not any(target.used_hold for target in route.targets)
         ]
 
-    def test_the_count_of_hold_free_setup_routes_is_still_41(self) -> None:
-        self.assertEqual(len(self._hold_free()), self.HOLD_FREE_ROUTES)
+    def test_no_committed_setup_route_is_hold_free(self) -> None:
+        # The fast proxy for "the residue holds the I". Replaying all 2128
+        # routes to read each residue takes ~18 minutes; the two were shown to
+        # identify the same set, and the sampled replay below keeps the proxy
+        # honest.
+        self.assertEqual([route.name for route in self._hold_free()], [])
 
     def test_every_completion_route_expects_the_i_in_hold_on_bag_two(self) -> None:
-        # The other half of the mismatch. If this ever holds more than one key,
-        # the library grew a second family and the defect may be fixable by
-        # keying alone.
+        # The other half of what used to be a mismatch. One key, and it is the
+        # key every setup route now presents.
         keys = {
             (route.start_observation.hold, route.start_observation.next_queue_bag_index)
             for route in self.completions
         }
         self.assertEqual(keys, {("I", 1)})
 
-    def test_a_hold_free_route_leaves_a_residue_no_completion_can_key(self) -> None:
+    def test_sampled_setup_routes_leave_a_residue_a_completion_answers(self) -> None:
+        # Replay, not the used_hold proxy, and through the same lookup the
+        # runtime performs. Spread across the file so both patterns are covered:
+        # it is written standard-first, and a leading slice would check half.
         library = PcTransitionLibrary(self.completions)
-        checked = 0
-        for route in self._hold_free()[:2]:
-            bag_order = route.name.split("-")[3]
-            residue = replay_route(
-                Board(list(bag_order) + list(_BAG2_FILLER)), route
-            )
-            self.assertIsNotNone(residue)
-            observation = _route_observation(residue)
-            self.assertEqual(
-                (observation.current, observation.hold,
-                 observation.next_queue_bag_index),
-                ("I", None, 0),
-            )
-            self.assertEqual(
-                library.routes_for_observation(observation),
-                (),
-                "a completion became reachable -- the defect may be fixed",
-            )
-            checked += 1
-        self.assertEqual(checked, 2)
-
-    def test_none_of_the_stranded_orderings_has_a_working_alternate_route(self) -> None:
-        # 192 orderings are covered by BOTH patterns, so a stranded one could in
-        # principle have a second, hold-using route to fall back on. None does,
-        # which is why all 41 lose stage 2 outright rather than some of them.
-        by_ordering: dict[str, int] = {}
-        for route in self.setups:
-            ordering = route.name.split("-")[3]
-            by_ordering[ordering] = by_ordering.get(ordering, 0) + 1
-        stranded = {route.name.split("-")[3] for route in self._hold_free()}
-        self.assertEqual(len(stranded), self.HOLD_FREE_ROUTES)
+        sample = _spread(self.setups, 24)
         self.assertEqual(
-            {o: by_ordering[o] for o in stranded if by_ordering[o] > 1}, {}
+            {_route_pattern_and_bag(route)[0] for route in sample}, set(_PATTERNS)
         )
+        for route in sample:
+            _pattern_name, bag_order = _route_pattern_and_bag(route)
+            with self.subTest(route=route.name):
+                residue = replay_route(
+                    Board(list(bag_order) + list(_BAG2_FILLER)), route
+                )
+                self.assertIsNotNone(residue)
+                observation = _route_observation(residue)
+                self.assertEqual(
+                    (observation.hold, observation.next_queue_bag_index), ("I", 1)
+                )
+                # _BAG2_FILLER is one specific bag-2 ordering, so this asserts a
+                # completion exists for THAT tail, which is all a single replay
+                # can say. The population claim is the coverage metadata's.
+                self.assertNotEqual(library.routes_for_observation(observation), ())
+
+    def test_the_coverage_metadata_records_no_stranded_routes(self) -> None:
+        coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(coverage["stage1_stranded_routes"], 0)
+        self.assertFalse(coverage["truncated"])
+        for pattern_name in _PATTERNS:
+            stage1 = coverage["stage1"][pattern_name]
+            self.assertEqual(stage1["orderings_stranded"], 0)
+            self.assertEqual(stage1["orderings_keyable"], stage1["orderings_solved"])
+
+    def test_the_opener_rate_is_the_product_the_metadata_reports(self) -> None:
+        # Recomputed from the parts rather than trusted: opener_pc_rate is the
+        # headline number every later measurement is compared against, and it
+        # is written by the same run that wrote the parts.
+        coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+        combined = coverage["stage1"]["combined"]
+        # The generator weights the two patterns' keyable counts by their own
+        # stage-2 rates. Collapsing that to one multiplication is only valid
+        # while the rates agree, which they do because the mirrored residue is
+        # the standard one reflected -- so assert it rather than assume it.
+        self.assertEqual(
+            coverage["stage2"]["standard"]["orderings_rate"],
+            coverage["stage2"]["mirrored"]["orderings_rate"],
+        )
+        product = (
+            combined["orderings_keyable"]
+            * coverage["stage2"]["standard"]["orderings_rate"]
+            / combined["orderings_tested"]
+        )
+        self.assertAlmostEqual(coverage["opener_pc_rate"], product, places=9)
+        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.3279, places=4)
 
 
 # A bag-1 ordering the standard assignment realises whose *first* DFS solution

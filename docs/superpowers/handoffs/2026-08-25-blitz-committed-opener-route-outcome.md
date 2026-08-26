@@ -14,15 +14,31 @@ It commits a pre-computed route at the empty board, drains it one target per
 piece resolved against the live board, and hands off to a completion route once
 bag 2 is visible.
 
-**Measured: the opener PC completes on 32.09% of bags.** That is the exact
-population rate, computable from the committed libraries; a 400-seed live sweep
-returned 31.50% (SE 2.32) and is the runtime's confirmation of it, not the
-estimate. Before this work the committed opener completed **zero** times — the
-"1 PC/game" baseline was incidental fallback all-clears.
+**Measured: the opener PC completes on 32.79% of bags.** That is the exact
+population rate, computable from the committed libraries. Before this work the
+committed opener completed **zero** times — the "1 PC/game" baseline was
+incidental fallback all-clears.
 
-The feature is **off by default** and has **no production entry point** —
-`opener_route_library` / `completion_route_library` default to `None` and are
-referenced only from `probe_pc_funnel.py`. Turning it on requires wiring.
+> **Updated 2026-08-26.** The headline was 32.09% when this handoff was written,
+> against a library in which 41 setup routes stranded their own residue. That
+> generator fix is now applied and the setup library regenerated, so the figure
+> is 32.79%. The 400-seed live sweep below (31.50%, SE 2.32) was measured on the
+> *old* library and has not been repeated; at n=400 it could not have resolved
+> the 0.69-point difference anyway. It remains the runtime's confirmation that
+> the agent realises whatever the library contains.
+
+The feature is **off by default** and now has a production entry point:
+
+```
+py -3 main.py --blitz-recovery-benchmark 200 --blitz-recovery-max-pieces 12 --blitz-opener-routes
+```
+
+`--blitz-opener-routes` loads `data/blitz/pco_*_routes.json` through
+`ttr.agent.blitz.opener_routes.load_opener_route_libraries`;
+`--blitz-opener-route-json` / `--blitz-completion-route-json` override the
+paths and imply the switch. Without the flag the config is
+`RecoveryConfig()` field for field, which
+`test_a_flagless_config_is_exactly_the_default_recovery_config` asserts.
 
 ## Why 32%, not the 84.64% the spec promised
 
@@ -38,9 +54,9 @@ spent and the rest arrive in order.
 | Stage 1, standard | 1064/5040 = 21.11% | one rigid assignment |
 | Stage 1, mirrored | 1064/5040 = 21.11% | exact piece-swapped image |
 | Stage 1, combined | 1936/5040 = 38.41% | 872 standard-only, 872 mirror-only, 192 both |
-| Stage 1, *keyable* | 1895/5040 = 37.60% | 41 stranded — see below |
+| Stage 1, *keyable* | 1936/5040 = 38.41% | 0 stranded since the generator fix |
 | Stage 2 | 4302/5040 = 85.36% | **matches the literature's 84.64%** |
-| **Product** | **32.09%** | live sweep 31.50% |
+| **Product** | **32.79%** | live sweep 31.50%, measured pre-fix |
 
 **Stage 2 matching the literature is the strongest correctness signal on this
 branch.** It is an independent implementation solving against a board our own
@@ -52,29 +68,40 @@ between 1064 and 504 covered orderings. The runtime resolves through
 `patterns._target_locks`, which enumerates with soft drop on, so the generator
 must match or it silently discards half its reachable routes.
 
-## The one cheap improvement left
+## The cheap improvement, applied
 
-**41 of 2128 setup routes are stranded.** They leave the residue as
+**41 of 2128 setup routes used to strand their own residue.** They left it as
 `(current='I', hold=None, next_queue_bag_index=0)` — the setup placed its six
 pattern pieces and the `I` then arrived as *current* rather than being held —
 while all 8604 completion routes are keyed `(hold='I', bag_index=1)`.
-`_compatible_start_observation` rejects the mismatch, so those stage-1 hits can
-never reach a completion.
+`_compatible_start_observation` rejected the mismatch, so those stage-1 hits
+could never reach a completion.
 
-- **All 41 are recoverable by route selection alone.** Verified twice
-  independently: every one admits a hold-using solution under its own pattern.
-  No third keying family, no new completion population, and **the completion
-  library does not change**.
-- The fix is one predicate at `build_opener_routes.py`'s DFS base case
-  (`if not remaining:` must additionally require
-  `_route_observation(state).hold == 'I'`) plus a stage-1 re-run, ~80 minutes.
-- Worth **+0.69 points** (32.09% → 32.78%).
-- Tightening the base case cannot change the other 2087 routes: their first DFS
-  solution is already hold-using, which is what makes them keyable.
+`build_setup_route` now takes `require_hold`, defaulting to the piece both PCO
+assignments withhold, and enforces it **at the DFS base case** — so `walk()`
+backtracks to the hold-using realisation instead of returning the hold-free one
+it happened to find first. All 41 orderings had such a realisation (41/41,
+verified by exhausting the DFS), so the fix recovered every point without
+solving anything new.
 
-Not applied because it regenerates a committed 17.9 MB artefact that had not
-been reviewed. `HoldFreeSetupRouteDefectTest` fails when the generator is fixed
-and names the three places to update.
+- `require_hold` is a **parameter**, not the hardcoded `'I'` this document
+  originally proposed. The tuck fixture in the tests places the I itself and
+  holds a J; hardcoding the letter makes
+  `test_a_landing_reachable_only_by_tucking_is_still_found` fail.
+- **The completion library did not change** — checked, not argued. The full
+  generator was re-run (both stages, both patterns, 8895s) into a scratch
+  working directory, and `pco_completion_routes.json` came out **byte for byte
+  identical**, same MD5. Both residue masks were unmoved
+  (`970545045379` / `970603765511`), which is why: they are stage 2's only
+  board input.
+- The other 2087 routes are untouched. The regenerated setup library has the
+  same 2128 route names, and **exactly 41 have different targets — precisely
+  the 41 that used to be hold-free**, not merely 41 of them. No
+  `start_observation` changed.
+- Coverage did not shrink: `orderings_solved` held at 1064 per pattern, so
+  constraining the search cost no orderings, and cost 24s of the 2424s sweep.
+- `HoldFreeSetupRouteDefectTest` became `NoStrandedSetupRouteTest` and now pins
+  the absence of the defect and the coverage metadata that reports it.
 
 ## Load-bearing invariants — read before refactoring
 
@@ -160,6 +187,12 @@ histogram. It is more valuable than the headline number — keep it.
    reads them via `data.get`, so omitting them is load-compatible). Dropping
    those and `indent=2` cuts the artefact to roughly a third. The repo already
    gzips its `.ttrm` corpus.
-2. **Apply the 41-route generator fix?** One predicate, ~80 minutes, +0.69
-   points, completion library untouched.
-3. **Wire a production entry point**, or leave the feature probe-only.
+2. ~~**Apply the 41-route generator fix?**~~ Done — see above.
+3. ~~**Wire a production entry point**~~ Done —
+   `--blitz-recovery-benchmark` / `--blitz-opener-routes`, off by default.
+4. **`--arr/--das/...` do not reach the recovery agent.** This CLI defaults to
+   `das=4.6` and `RecoveryConfig` to `DEFAULT_HANDLING` at `das=10`, so
+   forwarding the handling flags would move every recovery number on a run that
+   passed no flags and invalidate the 845K/785K baselines from the command
+   line. Deliberately not wired; if the recovery agent should be tunable, it
+   needs a handling flag of its own and a re-baseline.

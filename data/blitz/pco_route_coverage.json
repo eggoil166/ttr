@@ -8,28 +8,28 @@
       "orderings_tested": 5040,
       "orderings_solved": 1064,
       "rate": 0.2111111111111111,
-      "orderings_keyable": 1044,
-      "orderings_stranded": 20,
+      "orderings_keyable": 1064,
+      "orderings_stranded": 0,
       "distinct_residues": 1,
       "residue_mask": 970545045379,
-      "seconds": 2399.9
+      "seconds": 2424.1
     },
     "mirrored": {
       "orderings_tested": 5040,
       "orderings_solved": 1064,
       "rate": 0.2111111111111111,
-      "orderings_keyable": 1043,
-      "orderings_stranded": 21,
+      "orderings_keyable": 1064,
+      "orderings_stranded": 0,
       "distinct_residues": 1,
       "residue_mask": 970603765511,
-      "seconds": 2430.8
+      "seconds": 2092.3
     },
     "combined": {
       "orderings_tested": 5040,
       "orderings_solved": 1936,
       "rate": 0.38412698412698415,
-      "orderings_keyable": 1895,
-      "keyable_rate": 0.3759920634920635,
+      "orderings_keyable": 1936,
+      "keyable_rate": 0.38412698412698415,
       "standard_only": 872,
       "mirrored_only": 872,
       "both": 192,
@@ -56,9 +56,9 @@
       "bridge_failures": 0
     }
   },
-  "opener_pc_rate": 0.3209360827664399,
+  "opener_pc_rate": 0.32787981859410426,
   "setup_routes": 2128,
-  "stage1_stranded_routes": 41,
+  "stage1_stranded_routes": 0,
   "completion_routes": 8604,
-  "seconds": 9092.9
+  "seconds": 8895.3
 }
