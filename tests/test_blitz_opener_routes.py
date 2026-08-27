@@ -24,6 +24,10 @@ from build_opener_routes import (
     build_completion_routes,
     build_setup_route,
     completion_start_board,
+    enumerate_tilings,
+    pattern_cells,
+    pattern_tilings,
+    piece_placements,
     residue_board,
     residue_mask,
 )
@@ -66,7 +70,7 @@ from ttr.agent.blitz.pc_feasibility import pc_feasible
 from ttr.agent.blitz.value_eval import covered_cells
 from ttr.agent.heuristic import max_height
 from ttr.agent.input_planner import cached_legal_locks, legal_locks
-from ttr.board import BOARD_COLS, BOARD_ROWS, Board, SpinKind
+from ttr.board import BOARD_COLS, BOARD_ROWS, CELLS, Board, SpinKind
 import ttr.cli
 from ttr.agent.blitz.benchmark import (
     RecoveryBenchmarkSummary,
@@ -2548,6 +2552,250 @@ class SetupRouteHoldRequirementTest(unittest.TestCase):
         # The constraint must not turn a miss into a crash or a false positive.
         self.assertIsNone(build_setup_route("ISZLOTJ"))
         self.assertIsNone(build_setup_route("ISZLOTJ", require_hold=None))
+
+
+def _brute_force_tilings(cells, pieces):
+    """Every exact cover of ``cells``, found without the lowest-cell pivot.
+
+    A deliberately different algorithm from ``enumerate_tilings``: it walks the
+    pieces in a fixed order and tries every placement of each, so a bug in the
+    pivot logic -- the thing that makes the real one fast and makes it emit
+    each tiling exactly once -- cannot be present in both.
+    """
+    pieces = tuple(pieces)
+    found = []
+
+    def walk(index, uncovered, acc):
+        if index == len(pieces):
+            if not uncovered:
+                found.append(dict(acc))
+            return
+        piece = pieces[index]
+        for placement in piece_placements(piece, cells):
+            if placement <= uncovered:
+                acc[piece] = placement
+                walk(index + 1, uncovered - placement, acc)
+                del acc[piece]
+
+    walk(0, frozenset(cells), {})
+    return found
+
+
+def _is_a_real_placement(piece, placement):
+    """True when ``placement`` is some rotation of ``piece``, translated."""
+    placement = frozenset(placement)
+    for offsets in CELLS[piece].values():
+        for anchor_row, anchor_col in placement:
+            shifted = frozenset(
+                (anchor_row + drow, anchor_col + dcol) for drow, dcol in offsets
+            )
+            if shifted == placement:
+                return True
+    return False
+
+
+class PieceShapeEnumerationTest(unittest.TestCase):
+    """``piece_placements`` -- the shape half, which knows nothing about drops."""
+
+    def test_every_placement_is_four_cells_inside_the_region(self) -> None:
+        cells = pattern_cells(STANDARD_PCO_HOLD_I)
+        for piece in "IJLOSTZ":
+            for placement in piece_placements(piece, cells):
+                self.assertEqual(len(placement), 4, piece)
+                self.assertLessEqual(placement, cells, piece)
+
+    def test_every_placement_is_a_real_rotation_of_the_piece(self) -> None:
+        cells = pattern_cells(STANDARD_PCO_HOLD_I)
+        for piece in "IJLOSTZ":
+            for placement in piece_placements(piece, cells):
+                self.assertTrue(
+                    _is_a_real_placement(piece, placement),
+                    f"{piece} {sorted(placement)} is not a rotation of {piece}",
+                )
+
+    def test_the_canonical_landings_are_among_the_placements(self) -> None:
+        # The floor: whatever else the enumeration finds, it must at least
+        # rediscover the six landings the committed library already executes.
+        cells = pattern_cells(STANDARD_PCO_HOLD_I)
+        for piece, placement in STANDARD_PCO_HOLD_I.items():
+            self.assertIn(placement, piece_placements(piece, cells))
+
+    def test_rotations_that_coincide_collapse(self) -> None:
+        # O has four rotations and one shape. Four entries here would multiply
+        # the tiling count by four with no new tiling in it.
+        square = frozenset(((38, 0), (38, 1), (39, 0), (39, 1)))
+        self.assertEqual(piece_placements("O", square), (square,))
+
+    def test_a_piece_that_does_not_fit_yields_nothing(self) -> None:
+        square = frozenset(((38, 0), (38, 1), (39, 0), (39, 1)))
+        self.assertEqual(piece_placements("I", square), ())
+
+    def test_an_empty_region_yields_nothing(self) -> None:
+        self.assertEqual(piece_placements("O", frozenset()), ())
+
+
+class TilingEnumerationTest(unittest.TestCase):
+    """``enumerate_tilings`` -- every way the residue shape can be filled.
+
+    The central claim of the retiling work, and the one that turned out much
+    weaker than hoped: the PCO residue is nearly rigid. Enumerating its tilings
+    adds one arrangement per shape, not dozens.
+    """
+
+    def test_the_standard_residue_admits_exactly_two_tilings(self) -> None:
+        # 24 cells, six named pieces, one each. Measured, not assumed: the left
+        # staircase has a unique S/T/Z tiling and the right 3x4 rectangle has
+        # two J/L/O arrangements, one the 180-degree turn of the other.
+        self.assertEqual(len(pattern_tilings(STANDARD_PCO_HOLD_I)), 2)
+
+    def test_the_mirrored_residue_admits_exactly_two_tilings(self) -> None:
+        self.assertEqual(len(pattern_tilings(MIRRORED_PCO_HOLD_I)), 2)
+
+    def test_the_canonical_assignment_is_the_first_tiling(self) -> None:
+        # Load-bearing: the DFS tries tilings in this order, so an ordering the
+        # rigid assignment already realised keeps the route the committed
+        # library carries, and retiling can only ever ADD orderings.
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            self.assertEqual(pattern_tilings(pattern)[0], pattern)
+
+    def test_every_tiling_fills_exactly_the_same_cells(self) -> None:
+        # This is what makes retiling free of a stage-2 regeneration: the
+        # completion library is solved against the residue MASK, and a mask
+        # cannot see which letter filled a cell.
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            expected = pattern_cells(pattern)
+            for tiling in pattern_tilings(pattern):
+                self.assertEqual(pattern_cells(tiling), expected)
+
+    def test_every_tiling_uses_each_piece_exactly_once_without_overlap(self) -> None:
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            for tiling in pattern_tilings(pattern):
+                self.assertEqual(set(tiling), set(pattern))
+                cells = [cell for placement in tiling.values() for cell in placement]
+                self.assertEqual(len(cells), len(set(cells)), "tiles overlap")
+
+    def test_every_tile_is_a_real_rotation_of_its_piece(self) -> None:
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            for tiling in pattern_tilings(pattern):
+                for piece, placement in tiling.items():
+                    self.assertTrue(_is_a_real_placement(piece, placement))
+
+    def test_it_agrees_with_a_brute_force_over_the_real_residue(self) -> None:
+        # Checked against a second implementation that does not use the
+        # lowest-uncovered-cell pivot, on the region that matters.
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            cells = pattern_cells(pattern)
+            mine = [
+                tuple(sorted((p, tuple(sorted(c))) for p, c in tiling.items()))
+                for tiling in enumerate_tilings(cells, sorted(pattern))
+            ]
+            theirs = [
+                tuple(sorted((p, tuple(sorted(c))) for p, c in tiling.items()))
+                for tiling in _brute_force_tilings(cells, sorted(pattern))
+            ]
+            self.assertEqual(set(mine), set(theirs))
+            self.assertEqual(len(mine), len(set(mine)), "a tiling was emitted twice")
+
+    def test_it_agrees_with_a_brute_force_on_a_region_with_more_tilings(self) -> None:
+        # The PCO residue is nearly rigid, so agreeing on it is weak evidence.
+        # The right 3x4 rectangle taken alone is the richer case: three
+        # different distinct-piece triples tile it, two ways each.
+        rectangle = frozenset(
+            (row, col) for row in range(36, 40) for col in range(7, 10)
+        )
+        for pieces in (("J", "L", "O"), ("J", "L", "S"), ("J", "L", "Z")):
+            mine = [
+                tuple(sorted((p, tuple(sorted(c))) for p, c in tiling.items()))
+                for tiling in enumerate_tilings(rectangle, pieces)
+            ]
+            theirs = [
+                tuple(sorted((p, tuple(sorted(c))) for p, c in tiling.items()))
+                for tiling in _brute_force_tilings(rectangle, pieces)
+            ]
+            self.assertEqual(set(mine), set(theirs))
+            self.assertEqual(len(mine), 2, pieces)
+
+    def test_a_region_the_pieces_cannot_fill_admits_nothing(self) -> None:
+        rectangle = frozenset(
+            (row, col) for row in range(36, 40) for col in range(7, 10)
+        )
+        # T is the only checkerboard-unbalanced tetromino and a 3x4 rectangle
+        # is balanced, so exactly one T among three pieces cannot tile it
+        # whatever the other two are.
+        self.assertEqual(enumerate_tilings(rectangle, ("T", "J", "O")), ())
+
+    def test_a_region_of_the_wrong_size_admits_nothing(self) -> None:
+        self.assertEqual(
+            enumerate_tilings(pattern_cells(STANDARD_PCO_HOLD_I), "JLO"), ()
+        )
+        self.assertEqual(enumerate_tilings(frozenset(), ("O",)), ())
+
+    def test_pattern_cells_is_the_union_and_is_twenty_four_cells(self) -> None:
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            self.assertEqual(len(pattern_cells(pattern)), 24)
+            self.assertEqual(
+                pattern_cells(pattern), frozenset().union(*pattern.values())
+            )
+
+
+class SetupRouteRetilingTest(unittest.TestCase):
+    """``build_setup_route`` searches for the residue SHAPE, not one assignment.
+
+    The rigid search is still reachable with ``tilings=(pattern,)``, which is
+    what the "this ordering is a miss" claims are measured against.
+    """
+
+    def test_a_rigid_search_is_still_available(self) -> None:
+        route = build_setup_route(_PCO_BAG_ORDER, tilings=(STANDARD_PCO_HOLD_I,))
+        self.assertIsNotNone(route)
+        self.assertEqual(route.targets, build_setup_route(_PCO_BAG_ORDER).targets)
+
+    def test_an_ordering_the_rigid_search_already_covered_is_untouched(self) -> None:
+        # The committed library's routes must not be rewritten by retiling: the
+        # canonical assignment is tried first, so the DFS reaches the same
+        # solution it always did.
+        for order in (_PCO_BAG_ORDER, _SECOND_PCO_BAG_ORDER, _STRANDED_BAG_ORDER):
+            rigid = build_setup_route(order, tilings=(STANDARD_PCO_HOLD_I,))
+            retiled = build_setup_route(order)
+            self.assertIsNotNone(rigid, order)
+            self.assertEqual(rigid.targets, retiled.targets, order)
+
+    def test_every_route_fills_the_residue_shape_and_holds_the_i(self) -> None:
+        for order in (_PCO_BAG_ORDER, _SECOND_PCO_BAG_ORDER, _STRANDED_BAG_ORDER):
+            route = build_setup_route(order)
+            final = replay_route(_pco_board(order), route)
+            self.assertIsNotNone(final, order)
+            self.assertEqual(_occupied_cells(final), pattern_cells(STANDARD_PCO_HOLD_I))
+            self.assertEqual(final.hold, "I")
+
+    def test_a_retiled_route_leaves_the_committed_residue_mask(self) -> None:
+        # The whole reason the completion library survives this change: stage 2
+        # is solved against this integer and nothing else about the board.
+        committed = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+        expected = committed["stage1"]["standard"]["residue_mask"]
+        route = build_setup_route(_PCO_BAG_ORDER)
+        self.assertEqual(
+            residue_mask(replay_route(_pco_board(_PCO_BAG_ORDER), route)), expected
+        )
+
+    def test_the_six_targets_are_one_coherent_tiling(self) -> None:
+        # A DFS that narrowed its candidates wrongly could mix two tilings and
+        # leave cells uncovered. Checked piece by piece against the tiling set.
+        route = build_setup_route(_PCO_BAG_ORDER)
+        placed: dict[str, frozenset] = {}
+        state = _pco_board(_PCO_BAG_ORDER)
+        for target in route.targets:
+            resolved = resolve_target(state, target)
+            self.assertIsNotNone(resolved)
+            placed[target.piece] = added_cells(state.grid, resolved.new_grid)
+            state = resolved.board
+        self.assertIn(placed, [dict(t) for t in pattern_tilings(STANDARD_PCO_HOLD_I)])
+
+    def test_a_bag_that_is_not_a_bag_is_still_a_miss(self) -> None:
+        self.assertIsNone(build_setup_route("IIIIIII"))
+
+    def test_an_empty_tiling_set_is_a_miss_not_a_crash(self) -> None:
+        self.assertIsNone(build_setup_route(_PCO_BAG_ORDER, tilings=()))
 
 
 class OpenerRouteLibraryLoaderTest(unittest.TestCase):

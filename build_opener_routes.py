@@ -30,8 +30,17 @@ Two libraries come out of this, both committed:
 
 * ``pco_setup_routes.json`` -- six locks that build a PCO residue, keyed by the
   observation at the empty board. Generated for both the standard and the
-  mirrored cell assignment; an ordering realising both gets two entries under
-  one key and the runtime commits whichever resolves first.
+  mirrored residue; an ordering realising both gets two entries under one key
+  and the runtime commits whichever resolves first.
+
+  Stage 1 searches for the residue *shape* -- the twenty-four cells -- and not
+  for one assignment of letters to them. ``pattern_tilings`` enumerates every
+  way six named pieces can tile that shape and the DFS will take any of them.
+  The PCO residue turns out to be nearly rigid: **two** tilings each, the
+  second differing from the first only in how J/L/O fill the three-wide
+  rectangle. That is still worth roughly a doubling of stage-1 coverage,
+  because the two arrangements need the three pieces in different orders and a
+  bag deals them in one order.
 * ``pco_completion_routes.json`` -- four locks that perfect-clear a residue,
   keyed by the observation at the residue. The two patterns' residues are
   reached with the same hold and the same queue, so their routes collide on
@@ -62,11 +71,12 @@ to end, and stranded their own residue even with hold ENABLED. See
 from __future__ import annotations
 
 import argparse
+import functools
 import itertools
 import json
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ttr.agent.blitz.opener_routes import (
@@ -77,6 +87,7 @@ from ttr.agent.blitz.opener_routes import (
 from ttr.agent.blitz.patterns import (
     MIRRORED_PCO_HOLD_I,
     STANDARD_PCO_HOLD_I,
+    Cells,
     Pattern,
     PcRoute,
     PcTarget,
@@ -96,7 +107,7 @@ from ttr.agent.blitz.rust_core import (
 )
 from ttr.agent.cost import DEFAULT_HANDLING
 from ttr.agent.input_planner import cached_legal_locks, clear_legal_locks_cache
-from ttr.board import BOARD_COLS, BOARD_ROWS, Board
+from ttr.board import BOARD_COLS, BOARD_ROWS, CELLS, Board
 from ttr.cli import _board_from_blitz_rust_boundary
 
 # Bag 2, appended so the setup board has pieces to spawn past bag 1. Only the
@@ -166,18 +177,144 @@ def added_cells(
     )
 
 
+def pattern_cells(pattern: Pattern) -> Cells:
+    """The residue shape ``pattern`` fills -- its cells, with the letters gone.
+
+    A ``Pattern`` is a piece->cells assignment, but the thing stage 2 solves
+    against is only the union: ``residue_mask`` reads occupied cells and does
+    not care which letter filled one. So two patterns with the same union are
+    interchangeable as far as the completion library is concerned, which is
+    what makes retiling free of a stage-2 regeneration.
+    """
+    return frozenset().union(*pattern.values())
+
+
+def piece_placements(piece: str, cells: Cells) -> tuple[Cells, ...]:
+    """Every distinct cell set ``piece`` can occupy wholly inside ``cells``.
+
+    Enumerated from ``ttr.board.CELLS`` -- the same offset table the board
+    itself locks pieces with -- over all four rotations and every anchor that
+    keeps the piece inside the region. Rotations that coincide (``O`` has four,
+    ``I``/``S``/``Z`` two) collapse, because the result is a set of cell sets
+    and nothing downstream can tell two identical landings apart.
+
+    This is a *shape* enumeration and says nothing about reachability: a
+    placement listed here may be impossible to actually drop into. Deciding
+    that is ``build_setup_route``'s DFS, which only ever proposes real legal
+    locks and uses these sets as a filter.
+    """
+    if not cells:
+        return ()
+    rows = [row for row, _ in cells]
+    cols = [col for _, col in cells]
+    found: set[Cells] = set()
+    for offsets in CELLS[piece].values():
+        for anchor_row in range(min(rows) - 3, max(rows) + 4):
+            for anchor_col in range(min(cols) - 3, max(cols) + 4):
+                placement = frozenset(
+                    (anchor_row + drow, anchor_col + dcol) for drow, dcol in offsets
+                )
+                if placement <= cells:
+                    found.add(placement)
+    return tuple(sorted(found, key=sorted))
+
+
+def _tiling_sort_key(tiling: Pattern) -> list[tuple[str, list[tuple[int, int]]]]:
+    return sorted((piece, sorted(cells)) for piece, cells in tiling.items())
+
+
+def enumerate_tilings(cells: Cells, pieces: Iterable[str]) -> tuple[Pattern, ...]:
+    """Every way to tile ``cells`` with exactly one of each piece in ``pieces``.
+
+    Exact cover, driven from the lowest uncovered cell: whichever piece covers
+    it must do so, so the branching is over the placements containing that one
+    cell rather than over all placements, and the walk cannot produce the same
+    tiling twice. The region is 24 cells and this returns in milliseconds --
+    it is called once per pattern and cached.
+
+    Returned in a deterministic order (sorted by the assignment itself) so a
+    regenerated library does not reshuffle merely because a set iterated
+    differently.
+    """
+    pieces = tuple(pieces)
+    # A fast path, not a guard: the walk below returns nothing for a region
+    # whose size is not four cells per piece. It is here because
+    # ``build_setup_route`` calls this on every pattern it is handed and a
+    # wrong-sized one should cost a comparison, not a placement enumeration.
+    if len(cells) != 4 * len(pieces):
+        return ()
+    placements = {piece: piece_placements(piece, cells) for piece in pieces}
+    results: list[Pattern] = []
+    assignment: dict[str, Cells] = {}
+
+    def walk(uncovered: Cells, unplaced: frozenset[str]) -> None:
+        if not uncovered:
+            if not unplaced:
+                results.append(dict(assignment))
+            return
+        if not unplaced:
+            return
+        target = min(uncovered)
+        for piece in sorted(unplaced):
+            for placement in placements[piece]:
+                if target not in placement or not placement <= uncovered:
+                    continue
+                assignment[piece] = placement
+                walk(uncovered - placement, unplaced - {piece})
+                del assignment[piece]
+
+    walk(cells, frozenset(pieces))
+    results.sort(key=_tiling_sort_key)
+    return tuple(results)
+
+
+@functools.lru_cache(maxsize=None)
+def _tilings_for(items: tuple[tuple[str, Cells], ...]) -> tuple[Pattern, ...]:
+    pattern = dict(items)
+    tilings = enumerate_tilings(pattern_cells(pattern), pattern)
+    # The pattern it was asked about goes first, so an ordering that realised
+    # the rigid assignment still realises it and the route emitted for that
+    # ordering is the one the previous library carried. Retiling then only ever
+    # ADDS orderings; it cannot silently rewrite the ones already covered.
+    ordered = [tiling for tiling in tilings if tiling == pattern]
+    ordered += [tiling for tiling in tilings if tiling != pattern]
+    return tuple(ordered)
+
+
+def pattern_tilings(pattern: Pattern) -> tuple[Pattern, ...]:
+    """``pattern`` first, then every other tiling of the same residue shape.
+
+    The point of the whole exercise: a bag-1 ordering that cannot reach *this*
+    assignment of letters to cells may still be able to reach the same 24 cells
+    with the letters arranged differently, and stage 2 cannot tell the
+    difference because it solves against the mask.
+
+    ``pattern`` itself is always in the result -- it is a tiling of its own
+    union by construction -- and always first.
+    """
+    key = tuple(sorted((piece, cells) for piece, cells in pattern.items()))
+    return _tilings_for(key)
+
+
 def build_setup_route(
     bag_order: str,
     *,
     pattern: Pattern = STANDARD_PCO_HOLD_I,
     name: str = "pco-setup",
     require_hold: str | None = _HELD_PIECE,
+    tilings: Sequence[Pattern] | None = None,
 ) -> PcRoute | None:
-    """Realise ``pattern`` from a bag-1 ordering, holding the piece it omits.
+    """Realise ``pattern``'s residue *shape* from a bag-1 ordering.
+
+    Not ``pattern`` itself: any tiling of the same 24 cells by the same six
+    pieces will do, because stage 2 solves against the residue mask and the
+    mask cannot see which letter filled a cell. ``tilings`` defaults to
+    ``pattern_tilings(pattern)`` -- the rigid assignment first, then its
+    siblings -- and passing ``(pattern,)`` restores the old rigid search.
 
     At each step only two pieces are placeable -- the current one and the held
     one -- so this is a DFS with branching factor two, not a search over
-    placements. Returns None when the ordering cannot realise the pattern.
+    placements. Returns None when the ordering cannot realise the shape.
 
     ``require_hold`` is the piece the residue must be holding, and it is a
     *search constraint*, not a post-filter: a solution that leaves the wrong
@@ -191,13 +328,20 @@ def build_setup_route(
     reason this is a parameter rather than a constant: ``_TUCK_PATTERN`` in the
     tests places the I itself and holds a J.
     """
+    candidates = pattern_tilings(pattern) if tilings is None else tuple(tilings)
+    if not candidates:
+        return None
     # Board.__init__ spawns the first piece itself; do not advance the queue.
     board = Board(list(bag_order) + list(_BAG2_FILLER))
     # Key the route with the same function the executor uses at runtime, so a
     # library lookup cannot miss on a subtly different observation.
     observation = _route_observation(board)
 
-    def walk(state: Board, remaining: frozenset[str]) -> tuple[PcTarget, ...] | None:
+    def walk(
+        state: Board,
+        remaining: frozenset[str],
+        live: tuple[Pattern, ...],
+    ) -> tuple[PcTarget, ...] | None:
         if not remaining:
             # Every pattern cell is filled -- but a realisation that consumed
             # the queue's first six pieces in arrival order never picked the
@@ -218,14 +362,30 @@ def build_setup_route(
                 continue
             if lock.lines_cleared:
                 continue
-            if added_cells(state.grid, lock.new_grid) != pattern[lock.piece]:
+            # Accept the landing if ANY tiling still in play puts this
+            # piece on exactly these cells, then narrow to those tilings.
+            #
+            # The narrowing is *pruning*, not correctness. Six locks that each
+            # match some tiling are six disjoint four-cell subsets of a
+            # twenty-four-cell shape -- disjoint because a piece cannot lock
+            # onto occupied cells and no target clears a line -- so they are an
+            # exact cover, which is to say a tiling, whether or not the search
+            # tracked which one. What narrowing buys is cutting the branch
+            # early instead of discovering at depth six that no single tiling
+            # contains all of it. Removing it leaves every test passing and the
+            # sweep slower; do not read it as a safety check.
+            cells = added_cells(state.grid, lock.new_grid)
+            narrowed = tuple(
+                tiling for tiling in live if tiling[lock.piece] == cells
+            )
+            if not narrowed:
                 continue
-            tail = walk(lock.board, remaining - {lock.piece})
+            tail = walk(lock.board, remaining - {lock.piece}, narrowed)
             if tail is not None:
                 return (target_from_lock(lock),) + tail
         return None
 
-    targets = walk(board, frozenset(pattern))
+    targets = walk(board, frozenset(candidates[0]), candidates)
     if targets is None:
         return None
     route = PcRoute(
@@ -433,7 +593,10 @@ def _sweep_setup_routes(
 
     Also proves the residue is unique: every covered ordering is replayed and
     its mask compared, so "one residue per pattern" is a measured fact here
-    rather than an assumption the completion search rests on.
+    rather than an assumption the completion search rests on. That matters more
+    since stage 1 started accepting any tiling of the shape -- the whole reason
+    the completion library survives retiling untouched is that a mask cannot
+    see which letter filled a cell, and this is where that is checked.
 
     Returns the routes, every covered ordering, the *keyable* subset of those
     orderings, the residue the completion search is solved against, and stats.
@@ -445,6 +608,7 @@ def _sweep_setup_routes(
     it converts at stage 2 with probability zero, so it must not count towards
     the opener rate and must never be the ordering the residue is taken from.
     """
+    tilings = pattern_tilings(pattern)
     routes: list[PcRoute] = []
     covered: list[str] = []
     keyable: list[str] = []
@@ -453,7 +617,10 @@ def _sweep_setup_routes(
     started = time.time()
     for index, bag_order in enumerate(orderings):
         route = build_setup_route(
-            bag_order, pattern=pattern, name=f"pco-setup-{pattern_name}"
+            bag_order,
+            pattern=pattern,
+            name=f"pco-setup-{pattern_name}",
+            tilings=tilings,
         )
         if route is not None:
             board = replay_route(Board(list(bag_order) + list(_BAG2_FILLER)), route)
@@ -492,11 +659,15 @@ def _sweep_setup_routes(
             "ordering observes (hold='I', next_queue_bag_index=1)"
         )
     if len(masks) != 1:
-        # Cannot fire while build_setup_route demands ``added_cells == pattern``
-        # for every lock: a fixed cell assignment has exactly one residue. Kept
-        # because the completion search is built on that fact -- 840 solves per
-        # pattern instead of 840 per covered ordering -- and because the number
-        # this reports is the evidence for it, not an assumption about it.
+        # Cannot fire while every tiling ``build_setup_route`` accepts covers
+        # the same cells -- which is what ``pattern_tilings`` returns and what
+        # ``TilingEnumerationTest.test_every_tiling_fills_exactly_the_same_cells``
+        # pins. Retiling changes which letter sits in a cell and never which
+        # cells are filled, so the residue is still one board per pattern.
+        # Kept because the completion search is built on that fact -- 840
+        # solves per pattern instead of 840 per covered ordering -- and because
+        # the number this reports is the evidence for it, not an assumption
+        # about it.
         raise RouteValidationError(
             f"{pattern_name} pattern produced {len(masks)} distinct residues"
         )
@@ -511,6 +682,9 @@ def _sweep_setup_routes(
         "orderings_stranded": len(covered) - len(keyable),
         "distinct_residues": len(masks),
         "residue_mask": masks.pop(),
+        # How many arrangements of the six pieces the DFS was allowed to aim
+        # at. 1 is the pre-retiling generator; the PCO residues admit 2.
+        "tilings": len(tilings),
         "seconds": round(time.time() - started, 1),
     }
     return tuple(routes), tuple(covered), tuple(keyable), residue, stats
@@ -650,6 +824,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "bag1_limit": args.bag1_limit,
         "truncated": args.bag1_limit is not None,
         "include_soft_drop": True,
+        # Stage 1 aims at the residue shape, not at one letter assignment.
+        # A value of 1 here would mean the rigid generator produced this file.
+        "tilings": {
+            "standard": len(pattern_tilings(STANDARD_PCO_HOLD_I)),
+            "mirrored": len(pattern_tilings(MIRRORED_PCO_HOLD_I)),
+        },
         "stage1": stage1,
         "stage2": stage2,
         "opener_pc_rate": product,
