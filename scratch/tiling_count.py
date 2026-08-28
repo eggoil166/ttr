@@ -88,3 +88,35 @@ def render(cells: frozenset, rows: int = ROWS, cols: int = COLS) -> str:
         "".join("#" if (r, c) in cells else "." for c in range(cols))
         for r in range(rows)
     )
+
+
+def list_tilings(cells: frozenset, multiset: str):
+    """Every tiling of ``cells`` by ``multiset``, as ``((piece, cells), ...)``."""
+    if len(cells) != 4 * len(multiset):
+        return ()
+    place = {p: placements(p, cells) for p in set(multiset)}
+    results = []
+    chosen = []
+
+    def walk(uncovered, remaining):
+        if not uncovered:
+            if not remaining:
+                results.append(tuple(chosen))
+            return
+        if not remaining:
+            return
+        target = min(uncovered)
+        seen = set()
+        for index, piece in enumerate(remaining):
+            if piece in seen:
+                continue
+            seen.add(piece)
+            rest = remaining[:index] + remaining[index + 1:]
+            for shape in place[piece]:
+                if target in shape and shape <= uncovered:
+                    chosen.append((piece, shape))
+                    walk(uncovered - shape, rest)
+                    chosen.pop()
+
+    walk(cells, tuple(sorted(multiset)))
+    return tuple(results)
