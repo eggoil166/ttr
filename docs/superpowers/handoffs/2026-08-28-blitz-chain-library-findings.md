@@ -225,6 +225,38 @@ well. One change unlocks all three.
 Note the funnel named the failure with no debugging, again: `route_miss_
 unresolvable=1`, exactly as its docstring says it would.
 
+## Value ordering: checked, not hoped
+
+The brief asks that a chain route never displace a stronger opener route under a
+shared start observation. Measured over the committed libraries rather than
+argued:
+
+    setup:      7560 routes, 3452 distinct keys, phases {1: 7560}, holds {None: 7560}
+    completion: 15528 routes, 11330 distinct keys, phases {1: 15528},
+                holds {I: 8604, Z: 3462, S: 3462}
+
+`transition_key` includes `next_queue_bag_index`, so:
+
+- **Stage 1 cannot collide.** Every opener setup route keys at phase 1 with
+  `hold=None`; a chain bridge keys at phase 5 with a hold that is never None.
+  Different key, always. The bridge cannot displace a setup route and cannot be
+  displaced by one.
+- **A two-stage chain finish does collide.** It keys at phase 1 with
+  `H'` ranging over all seven pieces, and the opener's completions key at phase
+  1 with `I`/`Z`/`S`. By the landing distribution that is `S 43 + Z 33 + I 24 =
+  100` of 219 landings — 46% — sharing the stage-2 key space. Correctness
+  survives (`require_all_clear` replays each candidate before committing), but
+  every opener residue then pays replays against chain routes and the reverse,
+  and the library is already sharing keys internally: 15528 routes over 11330
+  keys.
+- **A three-stage chain completion does not collide at all.** Its boundary is
+  three bridge plus three setup placements past a phase-5 landing, so it keys at
+  **phase 4**, and every route in both committed libraries keys at phase 1.
+
+That is a third, independent reason to prefer the three-stage split: it is the
+only one of the two structures that keeps the chain out of the opener's key
+space entirely.
+
 ## What I would build, and what it costs
 
 In order, and do not start at step 3:
