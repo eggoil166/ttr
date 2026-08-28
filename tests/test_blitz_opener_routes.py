@@ -2160,7 +2160,17 @@ class GeneratedLibraryTest(unittest.TestCase):
                 if route.start_observation is None or not route.targets:
                     self.fail(f"{label} route {route.name!r} is defective")
 
-    def test_committed_setup_routes_leave_their_pattern_and_nothing_else(self) -> None:
+    def test_committed_setup_routes_leave_the_residue_and_nothing_else(self) -> None:
+        """The 24 cells, filled by one coherent tiling, and nothing above them.
+
+        This used to demand ``board_matches_pattern(result, pattern)`` -- the
+        rigid assignment, letter for letter. Stage 1 now searches for the
+        residue SHAPE, so a route may fill the same cells with the J, L and O
+        of the second tiling and that route is exactly as good: stage 2 solves
+        against the mask, which cannot see a letter. Cell coverage alone would
+        be weaker than what was here before, so the letters are still pinned --
+        against the tiling set rather than against one member of it.
+        """
         sample = _spread(self.setups, 24)
         # The file is standard routes then mirrored ones, so a leading slice
         # would leave half the library unchecked. Assert the sample spans both
@@ -2172,17 +2182,18 @@ class GeneratedLibraryTest(unittest.TestCase):
         for route in sample:
             pattern_name, bag_order = _route_pattern_and_bag(route)
             pattern = _PATTERNS[pattern_name]
-            expected = frozenset().union(*pattern.values())
-
-            placed = frozenset().union(*(pattern[t.piece] for t in route.targets))
-            self.assertEqual(placed, expected, route.name)
+            tilings = pattern_tilings(pattern)
+            expected = pattern_cells(pattern)
 
             start = Board(list(bag_order) + list(_BAG2_FILLER))
             result = replay_route(start, route)
             self.assertIsNotNone(result, f"{route.name} did not replay")
+            self.assertEqual(
+                _occupied_cells(result), expected, f"{route.name} left other cells"
+            )
             self.assertTrue(
-                board_matches_pattern(result, pattern),
-                f"{route.name} did not build the pattern",
+                any(board_matches_pattern(result, tiling) for tiling in tilings),
+                f"{route.name} filled the residue with no tiling of it",
             )
             checked += 1
         self.assertEqual(checked, 24)
@@ -2361,7 +2372,7 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
     """Every committed setup route leaves a residue stage 2 can key.
 
     This was ``HoldFreeSetupRouteDefectTest``, which pinned the opposite: 41 of
-    the 2128 setup routes realised their pattern without ever picking the I up,
+    the then 2128 setup routes realised their pattern without ever picking the I up,
     leaving a residue observed as ``(current='I', hold=None,
     next_queue_bag_index=0)`` while all 8604 completion routes carry
     ``(hold='I', bag_index=1)``. ``_compatible_start_observation`` compares
@@ -2394,8 +2405,8 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
         ]
 
     def test_no_committed_setup_route_is_hold_free(self) -> None:
-        # The fast proxy for "the residue holds the I". Replaying all 2128
-        # routes to read each residue takes ~18 minutes; the two were shown to
+        # The fast proxy for "the residue holds the I". Replaying all 3780
+        # routes to read each residue takes half an hour; the two were shown to
         # identify the same set, and the sampled replay below keeps the proxy
         # honest.
         self.assertEqual([route.name for route in self._hold_free()], [])
@@ -2463,7 +2474,11 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
             / combined["orderings_tested"]
         )
         self.assertAlmostEqual(coverage["opener_pc_rate"], product, places=9)
-        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.3279, places=4)
+        # 0.3279 before stage 1 started searching for the residue SHAPE rather
+        # than one assignment of letters to it. Stage 2 is untouched by that
+        # change -- the completion library came out byte identical -- so the
+        # whole of the difference is stage 1's 38.41% -> 43.49%.
+        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.3712, places=4)
 
 
 # A bag-1 ordering the standard assignment realises whose *first* DFS solution
@@ -2533,9 +2548,10 @@ class SetupRouteHoldRequirementTest(unittest.TestCase):
         self.assertNotEqual(library.routes_for_observation(keyable), ())
 
     def test_an_ordering_whose_first_solution_already_holds_is_untouched(self) -> None:
-        # 2087 of the 2128 committed routes are in this case. The constraint is
-        # satisfied by the first solution the DFS reaches, so it returns the
-        # same targets and the regeneration is a 41-route change, not a 2128.
+        # 2087 of the then 2128 committed routes were in this case. The
+        # constraint is satisfied by the first solution the DFS reaches, so it
+        # returns the same targets and that regeneration was a 41-route change,
+        # not a 2128.
         with_hold = build_setup_route(_PCO_BAG_ORDER)
         without = build_setup_route(_PCO_BAG_ORDER, require_hold=None)
         self.assertEqual(with_hold.targets, without.targets)
@@ -2738,6 +2754,18 @@ class TilingEnumerationTest(unittest.TestCase):
             )
 
 
+# Two bag-1 orderings the RIGID assignment already covers, and whose retiled
+# DFS reaches a tiling-two landing before the canonical one if candidates are
+# preferred by lock enumeration order rather than by which tiling they belong
+# to. They are two of the 238 routes the first cut of this change silently
+# rewrote, found by rebuilding the whole committed library and diffing it.
+#
+# A stride sample of the library does not contain them, so it does not catch
+# that regression -- measured, after the stride sample let the mutation
+# through. These are named fixtures for exactly that reason.
+_RETILING_ORDER_TRAPS = (("standard", "JTSZLOI"), ("mirrored", "LTJSOIZ"))
+
+
 class SetupRouteRetilingTest(unittest.TestCase):
     """``build_setup_route`` searches for the residue SHAPE, not one assignment.
 
@@ -2759,6 +2787,62 @@ class SetupRouteRetilingTest(unittest.TestCase):
             retiled = build_setup_route(order)
             self.assertIsNotNone(rigid, order)
             self.assertEqual(rigid.targets, retiled.targets, order)
+
+    def test_an_ordering_whose_alternate_landing_is_enumerated_first(self) -> None:
+        """The canonical route wins even when a tiling-two landing is nearer.
+
+        The narrow version of the test below, and the one that actually kills
+        the regression: these two orderings are covered by the rigid search and
+        the retiled DFS must return the rigid search's route for them, not the
+        equally valid tiling-two route it reaches first in lock order.
+        """
+        for pattern_name, order in _RETILING_ORDER_TRAPS:
+            pattern = _PATTERNS[pattern_name]
+            with self.subTest(order=order):
+                rigid = build_setup_route(order, pattern=pattern, tilings=(pattern,))
+                retiled = build_setup_route(order, pattern=pattern)
+                self.assertIsNotNone(rigid, "fixture must be covered rigidly")
+                self.assertIsNotNone(retiled)
+                self.assertEqual(rigid.targets, retiled.targets)
+
+    def test_retiling_is_additive_across_a_spread_of_the_library(self) -> None:
+        """Wherever the rigid search has a route, retiling returns that route.
+
+        Three hand-picked orderings do not test this: the first cut of the
+        retiled DFS preferred whichever landing the lock enumeration reached
+        first, whatever tiling it belonged to, and rewrote 238 of the 2128
+        committed routes with equivalent realisations. All three fixtures above
+        happened to be among the 1890 it left alone. This samples both patterns
+        across the whole library and is what failed on that cut.
+
+        Not circular: the comparison is against a search restricted to the
+        rigid assignment, computed here, not against the committed file.
+        """
+        routes = load_pc_routes_json(SETUP_PATH)
+        sample = _spread(routes, 30)
+        self.assertEqual(
+            {_route_pattern_and_bag(route)[0] for route in sample}, set(_PATTERNS)
+        )
+        compared = 0
+        for route in sample:
+            pattern_name, bag_order = _route_pattern_and_bag(route)
+            pattern = _PATTERNS[pattern_name]
+            with self.subTest(route=route.name):
+                rigid = build_setup_route(
+                    bag_order,
+                    pattern=pattern,
+                    name=f"pco-setup-{pattern_name}",
+                    tilings=(pattern,),
+                )
+                if rigid is None:
+                    # A retiling-only ordering: the rigid search has nothing to
+                    # preserve, which is the whole point of the change.
+                    continue
+                compared += 1
+                self.assertEqual(rigid.targets, route.targets)
+        # Guard against the sample degenerating into all retiling-only
+        # orderings, which would make the loop above assert nothing.
+        self.assertGreaterEqual(compared, 10)
 
     def test_every_route_fills_the_residue_shape_and_holds_the_i(self) -> None:
         for order in (_PCO_BAG_ORDER, _SECOND_PCO_BAG_ORDER, _STRANDED_BAG_ORDER):

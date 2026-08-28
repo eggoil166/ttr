@@ -45,6 +45,13 @@ Measured stage-1 coverage of the committed opener library:
     uniform, rng seed 12345       39.35%
     exhaustive ground truth       38.41%
 
+Those six rows were measured against the library as it stood before stage 1
+searched for the residue shape rather than one cell assignment. The ground
+truth is now **43.49%** and the four uniform draws were not repeated; the
+point they make -- that ``range(N)`` over-reports and uniform draws do not --
+is a property of the seed source and does not depend on which library is
+loaded.
+
 ``range(N)`` is the obvious thing to reach for and it over-reports this opener
 by about eleven points. Four independent uniform draws agree with each other and
 with the ground truth; the sequential ones do not.

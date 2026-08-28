@@ -49,14 +49,14 @@ Two libraries come out of this, both committed:
 
 Both libraries are built for the hold-enabled configuration, and under
 ``RecoveryConfig.allow_hold=False`` neither can complete. Counted on the
-committed artefacts, every one of the 2128 setup routes now uses hold on at
+committed artefacts, every one of the 3780 setup routes uses hold on at
 least one target -- that is enforced by ``require_hold`` at the DFS base case,
 because a setup route that never picks the I up leaves a residue no completion
 is keyed to. What ``allow_hold=False`` actually does:
 
-* Every setup route dies at its first hold-using target. 960 carry it at
+* Every setup route dies at its first hold-using target. 1786 carry it at
   index 0, so they never emit and never charge ``route_commit``; the remaining
-  1168 place one to five pieces and then charge ``route_bail``.
+  1994 place one to five pieces and then charge ``route_bail``.
 * Stage 2 is dead outright, the 678 hold-free completions included: every
   completion route is keyed ``(hold='I', next_queue_bag_index=1)``, and a run
   that never holds cannot present that observation.
@@ -357,7 +357,22 @@ def build_setup_route(
         # resolver this route is replayed through -- enumerates them too.
         # Searching the smaller hard-drop-only universe would drop routes the
         # runtime could in fact execute.
-        for lock in cached_legal_locks(state, allow_hold=True, include_soft_drop=True):
+        # Locks that fit the FIRST live tiling are tried before locks that
+        # only fit a later one, and within a tiling the enumeration order is
+        # untouched. That ordering is what makes retiling purely additive: the
+        # first tiling is the caller's own assignment, so an ordering the rigid
+        # search solved is walked down an all-canonical path and the DFS
+        # returns the route the rigid generator returned. Preferring per lock
+        # instead of per tiling -- which is what an unsorted loop does --
+        # rewrote 238 of the 2128 committed routes with equivalent
+        # realisations, because a tiling-two landing happened to be enumerated
+        # ahead of the canonical one. Equivalent is not the same as unchanged,
+        # and a library diff that says "1652 added" is reviewable where one
+        # that also says "238 rewritten" is not.
+        ranked: list[tuple[int, int, object, tuple[Pattern, ...]]] = []
+        for order, lock in enumerate(
+            cached_legal_locks(state, allow_hold=True, include_soft_drop=True)
+        ):
             if lock.piece not in remaining:
                 continue
             if lock.lines_cleared:
@@ -380,6 +395,11 @@ def build_setup_route(
             )
             if not narrowed:
                 continue
+            ranked.append((live.index(narrowed[0]), order, lock, narrowed))
+        # Stable on the enumeration order within a tiling, so the rigid
+        # generator's choice among equally canonical landings is preserved too.
+        ranked.sort(key=lambda item: item[:2])
+        for _rank, _order, lock, narrowed in ranked:
             tail = walk(lock.board, remaining - {lock.piece}, narrowed)
             if tail is not None:
                 return (target_from_lock(lock),) + tail
