@@ -34,7 +34,7 @@ from ttr.agent.heuristic import (
 )
 from ttr.agent.cost import DEFAULT_HANDLING
 from ttr.agent.input_planner import cached_legal_locks
-from ttr.board import BOARD_COLS, BOARD_ROWS, Board, SpinKind
+from ttr.board import BOARD_COLS, BOARD_ROWS, Board, LockMetadata, SpinKind
 
 
 def _load_server():
@@ -486,6 +486,130 @@ class ReconcilingWhatTheFrontendPlayed(unittest.TestCase):
             self.assertIsNone(SERVER.resolve(board, location))
 
 
+class ClutchSpawns(unittest.TestCase):
+    """The rule our own engine does not have, and the desync it caused.
+
+    TETR.IO runs `clutch` on by default: a piece that spawns inside the stack is
+    pushed up until it fits, but only right after a line clear. `ttr.Board`
+    calls that a topout.
+    """
+
+    def _buried_spawn(self, *, cleared: int):
+        """A board whose stack reaches above the spawn row, current piece included."""
+        board = Board(["I", "O", "T", "S", "Z", "J", "L"])
+        for row in range(BOARD_ROWS - 25, BOARD_ROWS):
+            for col in range(BOARD_COLS):
+                board.grid[row][col] = "X"
+            board.grid[row][9] = ""
+        board.lock_metadata.append(
+            LockMetadata(
+                piece="O",
+                rot=0,
+                row=BOARD_ROWS - 1,
+                col=0,
+                lines_cleared=cleared,
+                hard_drop_cells=0,
+                soft_drop_cells=0,
+                all_clear=False,
+                spin_kind=SpinKind.NONE,
+                last_rotation_delta=None,
+                last_rotation_kick_index=None,
+                last_rotation_kick=None,
+            )
+        )
+        return board
+
+    def test_a_buried_spawn_really_does_overlap(self):
+        board = self._buried_spawn(cleared=1)
+        self.assertTrue(SERVER.overlaps_stack(board, board.current))
+
+    def test_the_piece_after_a_clear_is_lifted_clear_of_the_stack(self):
+        board = self._buried_spawn(cleared=1)
+        before = board.current.row
+        self.assertTrue(SERVER.clutch_lift(board))
+        self.assertLess(board.current.row, before)
+        self.assertFalse(SERVER.overlaps_stack(board, board.current))
+
+    def test_a_lifted_spawn_can_actually_be_played_from(self):
+        buried = self._buried_spawn(cleared=1)
+        stuck = len(
+            cached_legal_locks(buried, allow_hold=True, handling=DEFAULT_HANDLING)
+        )
+        lifted = self._buried_spawn(cleared=1)
+        SERVER.clutch_lift(lifted)
+        freed = len(
+            cached_legal_locks(lifted, allow_hold=True, handling=DEFAULT_HANDLING)
+        )
+        self.assertGreater(
+            freed, stuck, "the whole point is reaching placements we could not"
+        )
+
+    def test_a_spawn_that_did_not_follow_a_clear_is_left_where_it_is(self):
+        # The engine's own gate. Rescuing every buried spawn would model a game
+        # that never tops out, which is a different kind of wrong.
+        board = self._buried_spawn(cleared=0)
+        row = board.current.row
+        self.assertFalse(SERVER.clutch_lift(board))
+        self.assertEqual(board.current.row, row)
+
+    def test_a_resync_lifts_without_asking_about_the_previous_clear(self):
+        # `start` hands us a position the engine is already playing from, and
+        # carries no record of what the last lock did.
+        rows = [[None] * BOARD_COLS for _ in range(BOARD_ROWS)]
+        for offset in range(25):
+            rows[offset] = ["X"] * BOARD_COLS
+            rows[offset][9] = None
+        board = SERVER.board_from_start(
+            {
+                "type": "start",
+                "hold": None,
+                "queue": ["I", "O", "T"],
+                "combo": 0,
+                "back_to_back": False,
+                "board": rows,
+            }
+        )
+        self.assertFalse(SERVER.overlaps_stack(board, board.current))
+
+    def test_advance_rescues_the_spawn_the_move_left_buried(self):
+        # Wiring, pinned with a spy rather than a position, because the gated
+        # path is close to unreachable: a clear drops the stack by at least a
+        # row, which freed the spawn in all 4,000 generated tall positions and
+        # five self-played games searched for a counterexample. The call still
+        # has to be there -- the engine makes it -- and a spy is the honest way
+        # to say so rather than a fixture that pretends the case is common.
+        board = Board(["I", "O", "T", "S", "Z", "J", "L"])
+        lock = cached_legal_locks(
+            board, allow_hold=True, handling=DEFAULT_HANDLING
+        )[0]
+        move = {"location": SERVER.to_location(*lock.final_state), "spin": "none"}
+        seen = []
+        original = SERVER.clutch_lift
+        SERVER.clutch_lift = lambda b, **kw: seen.append((b, kw)) or original(b, **kw)
+        try:
+            advanced, _ = SERVER.advance(board, move)
+        finally:
+            SERVER.clutch_lift = original
+        self.assertEqual(len(seen), 1)
+        self.assertIs(seen[0][0], advanced)
+        self.assertEqual(seen[0][1], {}, "the engine's own gate applies here")
+
+    def test_advance_reports_and_declines_a_move_it_cannot_follow(self):
+        board = Board(["I", "O", "T"])
+        move = {"location": SERVER.to_location("I", 0, 5, 4), "spin": "none"}
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            self.assertIsNone(SERVER.advance(board, move))
+        self.assertIn("cannot reproduce played", stream.getvalue())
+        self.assertIn("ours 39:", stream.getvalue())
+
+    def test_a_spawn_that_fits_is_not_moved(self):
+        board = Board(["I", "O", "T"])
+        row = board.current.row
+        self.assertFalse(SERVER.clutch_lift(board))
+        self.assertEqual(board.current.row, row)
+
+
 class DivergenceReporting(unittest.TestCase):
     def _start(self, rows=None):
         return {
@@ -553,6 +677,31 @@ class DivergenceReporting(unittest.TestCase):
         with contextlib.redirect_stderr(stream):
             SERVER.report_divergence(ours, theirs)
         self.assertIn("desync at resync", stream.getvalue())
+
+    def test_a_shift_that_would_push_our_stack_off_the_top_is_not_accepted(self):
+        # Everything else about this lines up at a shift of one -- the rows
+        # match and the new bottom row really is garbage -- but we were carrying
+        # a cell in the top row, which a shift would have thrown away. Without
+        # the emptiness guard this reads as agreement, and on a mostly empty
+        # board some offset always does.
+        ours = SERVER.board_from_start(self._start())
+        ours.grid[0][0] = "O"
+        ours.grid[BOARD_ROWS - 1][0] = "O"
+        rows = [[None] * BOARD_COLS for _ in range(BOARD_ROWS)]
+        rows[0] = ["G"] * BOARD_COLS
+        rows[0][7] = None
+        rows[1] = ["O"] + [None] * 9
+        theirs = SERVER.board_from_start(self._start(rows))
+        self.assertIsNone(SERVER.garbage_shift(ours, theirs))
+
+    def test_a_shift_is_only_real_if_the_new_rows_are_garbage(self):
+        ours = SERVER.board_from_start(self._start())
+        ours.grid[BOARD_ROWS - 1][0] = "O"
+        rows = [[None] * BOARD_COLS for _ in range(BOARD_ROWS)]
+        rows[0] = ["L"] * 4 + [None] * 6   # a stack row, not garbage
+        rows[1] = ["O"] + [None] * 9
+        theirs = SERVER.board_from_start(self._start(rows))
+        self.assertIsNone(SERVER.garbage_shift(ours, theirs))
 
     def test_garbage_under_a_stack_we_already_had_is_not_a_divergence(self):
         # Three garbage rows arriving under a stack we were already carrying.

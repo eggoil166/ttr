@@ -53,13 +53,14 @@ from ttr.agent.attack import LEAGUE, Counters, attack_of_lock, spin_of_kind, sur
 from ttr.agent.blitz.value_eval import ValueWeights, state_value
 from ttr.agent.cost import DEFAULT_HANDLING
 from ttr.agent.heuristic import (
+    GARBAGE_GLYPH,
     col_height,
     eval_sprint_any_clear,
     garbage_cover_depth,
     garbage_row_count,
 )
 from ttr.agent.input_planner import cached_legal_locks
-from ttr.board import BOARD_COLS, BOARD_ROWS, CELLS, Board
+from ttr.board import BOARD_COLS, BOARD_ROWS, CELLS, Board, PieceState
 
 ORIENTATIONS = ("north", "east", "south", "west")
 VARIANTS = ("efficiency", "attack")
@@ -129,7 +130,66 @@ def board_from_start(payload: dict) -> Board:
     hold = payload.get("hold")
     board.hold = None if hold is None else str(hold)
     board.hold_used = False
+    # The queue was spawned against an empty grid, so a tall position can leave
+    # the current piece sitting inside the stack we just wrote underneath it.
+    clutch_lift(board, require_clear=False)
     return board
+
+
+def overlaps_stack(board: Board, piece: PieceState) -> bool:
+    """Whether a piece's cells collide with the locked grid, exemptions aside.
+
+    `Board._valid` honours `_overlap_exempt`, which a failed spawn fills in with
+    exactly the cells it collided with — so asking it whether a topped-out spawn
+    is valid gets the answer yes. This asks the question the engine asks.
+    """
+    for row, col in piece.cells():
+        if col < 0 or col >= BOARD_COLS or row >= BOARD_ROWS:
+            return True
+        if row >= 0 and board.grid[row][col]:
+            return True
+    return False
+
+
+def clutch_lift(board: Board, *, require_clear: bool = True) -> bool:
+    """Lift a spawn that overlaps the stack, the way the versus engine does.
+
+    TETR.IO's `clutch` rule — on by default in the options the harness runs, and
+    the one this agent's own `Board` does not implement — rescues a piece that
+    spawns inside the stack by pushing it up a row at a time until it fits, but
+    only for the piece immediately after a line clear. Without it our model
+    declares a topout and enumerates from a position the engine is not in.
+
+    The reason this is here is the **resync**. `board_from_start` constructs the
+    board by spawning the queue against an empty grid and then writing the real
+    grid underneath it, so on any tall position the current piece ends up buried
+    in a stack that was not there when it spawned — while the engine, which
+    handed us that position, is plainly still playing from it. Lifting is the
+    only reconstruction consistent with both.
+
+    `require_clear` mirrors the engine's gate, and is relaxed on a resync where
+    we have no record of what the previous lock did. Note the gated path is
+    close to unreachable in practice: a clear drops the stack by at least a row,
+    which was enough to free the spawn in every one of 4,000 generated tall
+    positions and five self-played games. It is implemented for fidelity with
+    the engine's rule, not because it is load-bearing.
+    """
+    piece = board.current
+    if piece is None or not overlaps_stack(board, piece):
+        return False
+    if require_clear and not (
+        board.lock_metadata and board.lock_metadata[-1].lines_cleared > 0
+    ):
+        return False
+    row = piece.row
+    while row > -BOARD_ROWS:
+        row -= 1
+        candidate = PieceState(piece.piece, piece.rot, row, piece.col)
+        if not overlaps_stack(board, candidate):
+            board.current = candidate
+            board._overlap_exempt = set()
+            return True
+    return False
 
 
 def matching_locks(board: Board, location: dict, *, include_soft_drop: bool) -> list:
@@ -212,6 +272,63 @@ def resolve(board: Board, location: dict):
     return None
 
 
+def report_unreproducible(board: Board, location: dict) -> None:
+    """Say on stderr that our model can no longer follow the game.
+
+    Both enumerations are reported, because they distinguish the causes: a
+    placement the soft-drop search does find is a tuck we simply cannot suggest,
+    while one neither finds means the piece we are searching from is not where
+    the engine's is. The board goes out too — this refusal is what ends the
+    match, so the harness's own dump is the same moment, and the two side by
+    side say *what* drifted rather than merely that something did.
+    """
+    piece, rot, row, col = from_location(location)
+    reachable = {
+        soft: sorted(
+            (lock.final_row, lock.final_col)
+            for lock in cached_legal_locks(
+                board,
+                allow_hold=True,
+                handling=DEFAULT_HANDLING,
+                include_soft_drop=soft,
+            )
+            if lock.piece == piece and lock.final_rot == rot
+        )
+        for soft in (False, True)
+    }
+    print(
+        f"cannot reproduce played {piece} rot{rot} row{row} col{col} "
+        f"(from {location}); hard-drop reachable {reachable[False][:12]}; "
+        f"soft-drop reachable {reachable[True][:12]}; "
+        f"our heights {[col_height(board.grid, c) for c in range(BOARD_COLS)]}; "
+        f"our hold={board.hold}; "
+        f"our current={board.current and (board.current.piece, board.current.row)}; "
+        f"our queue={list(board._queue)[:6]}",
+        file=sys.stderr,
+    )
+    for grid_row in range(BOARD_ROWS - 20, BOARD_ROWS):
+        cells = "".join(board.grid[grid_row][c] or "." for c in range(BOARD_COLS))
+        print(f"  ours {grid_row}: {cells}", file=sys.stderr)
+    sys.stderr.flush()
+
+
+def advance(board: Board, move: dict):
+    """The board and lock after the frontend's move, or None if we cannot follow.
+
+    Resigning silently here would look like a weak bot rather than a broken one,
+    so a refusal is always reported. The clutch lift runs on the way out because
+    the piece the engine has just spawned may be inside the stack, and the
+    engine will have rescued it.
+    """
+    lock = resolve(board, move["location"])
+    if lock is None:
+        report_unreproducible(board, move["location"])
+        return None
+    advanced = lock.board
+    clutch_lift(advanced)
+    return advanced, lock
+
+
 def stack_cells(grid: list[list[str]]) -> int:
     """Filled cells that are not garbage.
 
@@ -238,6 +355,18 @@ def garbage_shift(ours: Board, theirs: Board) -> int | None:
     """
     mine, yours = _occupancy(ours.grid), _occupancy(theirs.grid)
     for shift in range(BOARD_ROWS):
+        # Two conditions besides the rows lining up, without which a large shift
+        # is nearly vacuous: it compares fewer and fewer rows, so on a mostly
+        # empty board some offset always "matches". Rows pushed off the top are
+        # lost, so a real shift only happens when ours were empty up there; and
+        # every row that appeared underneath has to actually be garbage.
+        if any(any(mine[row]) for row in range(shift)):
+            continue
+        if not all(
+            GARBAGE_GLYPH in theirs.grid[BOARD_ROWS - 1 - offset]
+            for offset in range(shift)
+        ):
+            continue
         if all(yours[row] == mine[row + shift] for row in range(BOARD_ROWS - shift)):
             return shift
     return None
@@ -503,45 +632,11 @@ def main() -> int:
         elif kind == "play":
             if board is not None:
                 move = message["move"]
-                location = move["location"]
-                lock = resolve(board, location)
-                if lock is None:
-                    # The frontend played something we cannot reproduce, so our
-                    # model is now wrong. Say so on stderr — resigning silently
-                    # looks like a weak bot rather than a broken one.
-                    #
-                    # Both enumerations are reported, because they distinguish
-                    # the two causes: a placement the soft-drop search does find
-                    # is a tuck we simply cannot suggest, while one neither
-                    # finds means our stack no longer matches the frontend's.
-                    # Column heights are printed for the same reason.
-                    piece, rot, row, col = from_location(location)
-                    reachable = {
-                        soft: sorted(
-                            (l.final_row, l.final_col)
-                            for l in cached_legal_locks(
-                                board,
-                                allow_hold=True,
-                                handling=DEFAULT_HANDLING,
-                                include_soft_drop=soft,
-                            )
-                            if l.piece == piece and l.final_rot == rot
-                        )
-                        for soft in (False, True)
-                    }
-                    heights = [
-                        col_height(board.grid, c) for c in range(BOARD_COLS)
-                    ]
-                    print(
-                        f"cannot reproduce played {piece} rot{rot} row{row} col{col} "
-                        f"(from {location}); hard-drop reachable {reachable[False][:12]}; "
-                        f"soft-drop reachable {reachable[True][:12]}; "
-                        f"our heights {heights}; our hold={board.hold}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                advanced = advance(board, move)
+                if advanced is None:
                     board = None
                 else:
+                    board, lock = advanced
                     # The spin comes from the frontend's ruling, not ours: spins
                     # are a rules question, and the seat we are playing is scored
                     # by its answer rather than by a second opinion.
@@ -551,7 +646,6 @@ def main() -> int:
                         piece=lock.piece,
                         perfect_clear=lock.board.lock_metadata[-1].all_clear,
                     )
-                    board = lock.board
         elif kind == "suggest":
             if board is None:
                 emit({"type": "suggestion", "moves": []})
