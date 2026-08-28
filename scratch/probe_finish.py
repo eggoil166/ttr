@@ -1,9 +1,16 @@
-"""Finish coverage: what fraction of bag-3 orderings clear a chosen residue?
+"""REFUTED -- kept as the approach that does not work. See probe_cell_model.py.
+
+Finish coverage: what fraction of bag-3 orderings clear a chosen residue?
 
 Seven placements from ``{bridge-end hold H'} + bag 3``, searched as a cell
 assignment over every legal tiling of the residue's complement rather than
 solved -- the branching-factor-two DFS ``build_setup_route`` uses, generalised
 to survive the line clears a finish necessarily causes.
+
+It does not survive them. A lock placed after a clear does not occupy a
+tetromino-shaped set of the original region, so the complement is not tiled by
+tetrominoes and this search cannot reach most real finishes. Left in place
+because the refutation is easier to read next to the thing it refutes.
 
     py -3 scratch/probe_finish.py <mask> [samples] [seed]
 """
@@ -52,7 +59,7 @@ def main():
         for held in PIECES:
             bag3 = rng.choice(orders)
             board = _board_from_blitz_rust_boundary(
-                bag3[0], held, bag3[1:6], 1,
+                bag3[0], held, bag3[1:7] + "IJLOSTZ", 1,
                 initial_mask=mask, mask_lines=REGION,
             )
             tried[held] += 1
