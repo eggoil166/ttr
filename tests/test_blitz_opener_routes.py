@@ -2878,6 +2878,71 @@ class SetupRouteRetilingTest(unittest.TestCase):
     def test_a_bag_that_is_not_a_bag_is_still_a_miss(self) -> None:
         self.assertIsNone(build_setup_route("IIIIIII"))
 
+    def test_some_bags_build_neither_residue_however_they_are_tiled(self) -> None:
+        """"PCO is buildable from any bag-1 ordering" is false. Named cases.
+
+        That claim reached this project as an established fact about PCO and it
+        is not one -- not for a fixed residue shape played in forced queue
+        order. Exhaustively, 748 of the 5040 bag-1 orderings (one in 6.7) build
+        neither mirror under ANY of the six (shape, withheld piece)
+        combinations. These three are members of that set.
+
+        The condition tested is deliberately more generous than anything the
+        shipped library can execute: both mirrors, every tiling of each, and
+        any of the three pieces a tiling can withhold -- not just the I. So a
+        failure here means a bag that was unbuildable has become buildable,
+        which would be a real and welcome result, not a broken test.
+        """
+        unbuildable = ("OTISJLZ", "ITZOSLJ", "ZOSTLIJ")
+        combinations = []
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            region = pattern_cells(pattern)
+            for held in "IJLOSTZ":
+                tilings = enumerate_tilings(
+                    region, [piece for piece in "IJLOSTZ" if piece != held]
+                )
+                if tilings:
+                    combinations.append((held, tilings))
+        # Six: three withheld pieces per mirror. Asserted so that a change
+        # narrowing the enumeration cannot make this test pass vacuously.
+        self.assertEqual(len(combinations), 6)
+
+        for order in unbuildable:
+            for held, tilings in combinations:
+                with self.subTest(order=order, held=held):
+                    self.assertIsNone(
+                        build_setup_route(
+                            order,
+                            pattern=tilings[0],
+                            tilings=tilings,
+                            require_hold=held,
+                        )
+                    )
+
+    def test_the_bag_the_hold_i_search_rejects_is_not_an_unbuildable_bag(self) -> None:
+        # ISZLOTJ is what test_returns_none_for_a_real_bag_the_stack_order_rejects
+        # pins, and it is easy to quote as an example of a bag PCO cannot be
+        # built from. It is not one: withhold the O or the chiral piece and
+        # both mirrors go up. The distinction matters because the two facts
+        # support completely different conclusions about the ceiling.
+        built = []
+        for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+            region = pattern_cells(pattern)
+            for held in "IJLOSTZ":
+                tilings = enumerate_tilings(
+                    region, [piece for piece in "IJLOSTZ" if piece != held]
+                )
+                if not tilings:
+                    continue
+                route = build_setup_route(
+                    "ISZLOTJ", pattern=tilings[0], tilings=tilings, require_hold=held
+                )
+                if route is not None:
+                    built.append(held)
+        self.assertIsNone(build_setup_route("ISZLOTJ"), "the I search must still miss")
+        self.assertNotIn("I", built)
+        self.assertEqual(sorted(set(built)), ["O", "S", "Z"])
+
     def test_an_empty_tiling_set_is_a_miss_not_a_crash(self) -> None:
         self.assertIsNone(build_setup_route(_PCO_BAG_ORDER, tilings=()))
 
