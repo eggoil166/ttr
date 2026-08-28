@@ -572,12 +572,12 @@ class ClutchSpawns(unittest.TestCase):
         self.assertFalse(SERVER.overlaps_stack(board, board.current))
 
     def test_advance_rescues_the_spawn_the_move_left_buried(self):
-        # Wiring, pinned with a spy rather than a position, because the gated
-        # path is close to unreachable: a clear drops the stack by at least a
-        # row, which freed the spawn in all 4,000 generated tall positions and
-        # five self-played games searched for a counterexample. The call still
-        # has to be there -- the engine makes it -- and a spy is the honest way
-        # to say so rather than a fixture that pretends the case is common.
+        # Wiring, pinned with a spy rather than a position: the situation needs
+        # a stack tall enough to bury the spawn, which no generated fixture
+        # reproduces alongside a reachable clearing move. What the spy pins is
+        # the part that matters -- that the lift happens, and that it is
+        # ungated, since a `play` proves the engine's spawn succeeded whatever
+        # our record of the previous lock says.
         board = Board(["I", "O", "T", "S", "Z", "J", "L"])
         lock = cached_legal_locks(
             board, allow_hold=True, handling=DEFAULT_HANDLING
@@ -592,7 +592,11 @@ class ClutchSpawns(unittest.TestCase):
             SERVER.clutch_lift = original
         self.assertEqual(len(seen), 1)
         self.assertIs(seen[0][0], advanced)
-        self.assertEqual(seen[0][1], {}, "the engine's own gate applies here")
+        self.assertEqual(
+            seen[0][1],
+            {"require_clear": False},
+            "a play message is evidence the engine's spawn succeeded",
+        )
 
     def test_advance_reports_and_declines_a_move_it_cannot_follow(self):
         board = Board(["I", "O", "T"])

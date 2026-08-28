@@ -306,7 +306,10 @@ def report_unreproducible(board: Board, location: dict) -> None:
         f"our queue={list(board._queue)[:6]}",
         file=sys.stderr,
     )
-    for grid_row in range(BOARD_ROWS - 20, BOARD_ROWS):
+    top = min(
+        (r for r in range(BOARD_ROWS) if any(board.grid[r])), default=BOARD_ROWS - 20
+    )
+    for grid_row in range(max(0, top - 2), BOARD_ROWS):
         cells = "".join(board.grid[grid_row][c] or "." for c in range(BOARD_COLS))
         print(f"  ours {grid_row}: {cells}", file=sys.stderr)
     sys.stderr.flush()
@@ -316,16 +319,26 @@ def advance(board: Board, move: dict):
     """The board and lock after the frontend's move, or None if we cannot follow.
 
     Resigning silently here would look like a weak bot rather than a broken one,
-    so a refusal is always reported. The clutch lift runs on the way out because
-    the piece the engine has just spawned may be inside the stack, and the
-    engine will have rescued it.
+    so a refusal is always reported.
+
+    The lift on the way out is ungated, unlike the engine's own rule, and the
+    argument for that is worth stating. The engine clutches only after a line
+    clear and otherwise tops out — but a `play` message is itself evidence that
+    its spawn succeeded, and our record of whether the previous lock cleared is
+    exactly the thing that may already be wrong. Lifting is therefore free in
+    the case where the engine really did top out (the match ends, and a
+    suggestion for a dead board costs nothing) and correct in the case where it
+    clutched. Leaving the piece buried is wrong in the second case and stays
+    wrong for the rest of the game: it is boxed in, so it enumerates only the
+    few placements that rest on the tallest columns, and every one the engine
+    plays lower down reads as unreachable.
     """
     lock = resolve(board, move["location"])
     if lock is None:
         report_unreproducible(board, move["location"])
         return None
     advanced = lock.board
-    clutch_lift(advanced)
+    clutch_lift(advanced, require_clear=False)
     return advanced, lock
 
 
