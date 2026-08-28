@@ -133,3 +133,62 @@ def eval_sprint_any_clear(grid: Grid) -> float:
         - 4.0 * surface_bumpiness(grid, well_col=-1)
         - 8.0 * max_height(grid)
     )
+
+
+# The glyph the versus engine writes into garbage cells, which is what arrives
+# in a TBP `start` after an attack lands. Ordinary minos carry their own piece
+# letter, so a row is garbage exactly when it holds one of these.
+GARBAGE_GLYPH = "G"
+
+# The garbage features below take `Board.grid` -- a grid of *glyphs* -- and not
+# the `Grid` of booleans the rest of this module works on. That distinction is
+# load-bearing rather than incidental: `grid_from_board_grid` collapses every
+# cell to `bool`, which is exactly the information these need. Handed a boolean
+# grid they silently report a board with no garbage on it at all, so the type
+# is spelled out on every signature here.
+GlyphGrid = list[list[str]]
+
+
+def garbage_rows(grid: GlyphGrid) -> list[int]:
+    """Row indices holding at least one garbage cell, top-down."""
+    return [
+        row
+        for row in range(BOARD_ROWS)
+        if any(cell == GARBAGE_GLYPH for cell in grid[row])
+    ]
+
+
+def garbage_row_count(grid: GlyphGrid) -> int:
+    return len(garbage_rows(grid))
+
+
+def garbage_hole_column(grid: GlyphGrid, row: int) -> int | None:
+    """The single empty column of a garbage row, or None if it has none or many.
+
+    A garbage row arrives with exactly one gap. It stops having one once the
+    stack drops a piece into it, at which point there is nothing left to dig
+    toward in that row.
+    """
+    empties = [col for col in range(BOARD_COLS) if not grid[row][col]]
+    return empties[0] if len(empties) == 1 else None
+
+
+def garbage_cover_depth(grid: GlyphGrid) -> int:
+    """Cells stacked over the gaps in garbage rows: the digging debt.
+
+    Garbage arrives with a hole column, and that row can only be cleared by
+    filling the hole — so every cell resting above it, whether stack or a later
+    garbage row whose own hole sits elsewhere, has to come off first. Counting
+    them is what tells a search that capping the well is not free.
+
+    This is deliberately not `hole_count` or `covered_cells`: both are blind to
+    which holes are garbage, and so score a board that has buried its dig column
+    the same as one that has not.
+    """
+    total = 0
+    for row in garbage_rows(grid):
+        col = garbage_hole_column(grid, row)
+        if col is None:
+            continue
+        total += sum(1 for above in range(row) if grid[above][col])
+    return total
