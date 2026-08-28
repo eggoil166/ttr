@@ -174,31 +174,39 @@ def main():
           f"preview={''.join(observation.preview)} "
           f"phase={observation.next_queue_bag_index}", flush=True)
 
+    every = flat_steps(landing, 3, 2)
+    # Overhang-free first, not merely flat: a covered cell is what
+    # completion_trigger_max_covered turns away, and generating bridges that
+    # carry none is the belt-and-braces version of raising that budget.
     bridges = sorted(
-        flat_steps(landing, 3, 2).items(), key=lambda kv: bumpiness(kv[0][0])
+        (item for item in every.items()
+         if not covered_cells(_visible_grid(item[1][0], RecoveryConfig()))),
+        key=lambda kv: bumpiness(kv[0][0]),
     )
-    print(f"{len(bridges)} flat three-placement bridges at this landing",
-          flush=True)
-    for (bridge_mask, _hold), (bridged, bridge_targets) in bridges[:8]:
+    print(f"{len(every)} flat three-placement bridges at this landing, "
+          f"{len(bridges)} of them overhang-free", flush=True)
+    for (bridge_mask, _hold), (bridged, bridge_targets) in bridges[:25]:
         after = _route_observation(bridged)
-        if covered_cells(_visible_grid(bridged, RecoveryConfig())):
-            continue
         setups = sorted(
-            flat_steps(bridged, 3, 1).items(), key=lambda kv: bumpiness(kv[0][0])
+            (item for item in flat_steps(bridged, 3, 0).items()
+             if covered_cells(_visible_grid(item[1][0], RecoveryConfig())) <= 4),
+            key=lambda kv: bumpiness(kv[0][0]),
         )
         print(f"\nbridge mask={bridge_mask} phase={after.next_queue_bag_index} "
               f"hold={after.hold} -> {len(setups)} flat three-placement setups",
               flush=True)
-        for (setup_mask, _h2), (staged, setup_targets) in setups[:6]:
+        for (setup_mask, _h2), (staged, setup_targets) in setups[:50]:
             stage2 = _route_observation(staged)
             targets, elapsed = solve_four(
                 staged, setup_mask, stage2.hold,
                 "".join(staged._queue[:5]), stage2.next_queue_bag_index,
             )
-            print(f"  setup mask={setup_mask} -> four-lock solve "
-                  f"{'HIT' if targets else 'miss'} in {elapsed:.1f}s", flush=True)
             if targets is None:
                 continue
+            if targets is None:
+                continue
+            print(f"  setup mask={setup_mask} -> four-lock solve HIT "
+                  f"in {elapsed:.1f}s", flush=True)
             bridge = PcRoute(f"chain-bridge-{bag1}", tuple(bridge_targets),
                              observation)
             setup = PcRoute(f"chain-setup-{bag1}", tuple(setup_targets), after)
