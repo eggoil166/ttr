@@ -2120,6 +2120,8 @@ _BAG1 = {
     "mirrored": _MIRRORED_BAG1,
     "standardZ": "IJLOSTZ",
     "mirroredS": "IJLOSZT",
+    "standardO": "IJLSTZO",
+    "mirroredO": "IJLSOZT",
 }
 
 
@@ -2230,21 +2232,25 @@ class GeneratedLibraryTest(unittest.TestCase):
             checked += 1
         self.assertEqual(checked, 24)
 
-    def test_the_chiral_pair_does_not_collide_the_way_the_mirrors_do(self) -> None:
-        """A structural difference between the two pairs, worth knowing.
+    def test_which_mirror_pairs_collide_at_stage_two_and_which_do_not(self) -> None:
+        """A structural difference between the three pairs, worth knowing.
 
-        The mirrors collide by construction: ``standard`` and ``mirrored`` both
-        withhold the ``I``, their residues differ only in the board, and the
-        stage-2 key never reads the board -- so every hold-I lookup returns two
-        candidates and ``require_all_clear`` has to pick.
+        A pair collides when both halves withhold the SAME piece: their
+        residues then differ only in the board, and the stage-2 key never reads
+        the board, so every lookup returns both and ``require_all_clear`` has
+        to pick.
 
-        The chiral pair does not. The mirror map swaps S and Z, so the mirror
-        image of "withhold Z" is "withhold S": each carries a different hold,
-        and the observation carries the hold. Their keys separate on their own.
+        * ``standard`` / ``mirrored`` both withhold the ``I``. They collide.
+        * ``standardO`` / ``mirroredO`` both withhold the ``O``. They collide.
+        * ``standardZ`` / ``mirroredS`` do **not**. The mirror map swaps S and
+          Z, so the mirror image of "withhold Z" is "withhold S" -- different
+          holds, and the observation carries the hold, so their keys separate
+          on their own.
 
-        So adding the Z/S pair did not double the ambiguity the opener has to
-        resolve at stage 2; it added two unambiguous families beside one
-        ambiguous one. Recorded because the obvious guess is the opposite.
+        The chiral pair is therefore the only unambiguous one, and it is the
+        one whose behaviour the obvious guess gets backwards. Adding the Z/S
+        pair did not double the stage-2 ambiguity; adding the O pair did add to
+        it.
         """
         library = PcTransitionLibrary(self.completions)
         seen = {}
@@ -2256,12 +2262,21 @@ class GeneratedLibraryTest(unittest.TestCase):
             candidates = library.routes_for_observation(_route_observation(start))
             seen[name] = {_route_pattern_and_bag(c)[0] for c in candidates}
 
-        # The two mirrors see each other.
+        # Same withheld piece -> collides.
         self.assertIn("mirrored", seen["standard"])
         self.assertIn("standard", seen["mirrored"])
-        # The chiral pair does not see each other.
+        self.assertIn("mirroredO", seen["standardO"])
+        self.assertIn("standardO", seen["mirroredO"])
+        # Different withheld pieces -> does not.
         self.assertNotIn("mirroredS", seen["standardZ"])
         self.assertNotIn("standardZ", seen["mirroredS"])
+        # And the rule is exactly "same withheld piece", not something weaker:
+        # every same-hold sibling must be present in every case.
+        for name, held in _COMBINATIONS:
+            siblings = {
+                other for other, other_held in _COMBINATIONS if other_held == held
+            }
+            self.assertLessEqual(siblings, seen[name], name)
 
     def test_both_committed_libraries_chain_from_an_empty_board_to_an_empty_board(
         self,
@@ -2282,7 +2297,7 @@ class GeneratedLibraryTest(unittest.TestCase):
 
         Combinations on DIFFERENT withheld pieces mostly key apart, because the
         observation carries the hold -- see
-        ``test_the_chiral_pair_does_not_collide_the_way_the_mirrors_do``. So
+        ``test_which_mirror_pairs_collide_at_stage_two_and_which_do_not``. So
         the collision is asserted where it exists rather than everywhere.
 
         Bag-2 orderings are taken from the library rather than hardcoded. The
@@ -2604,10 +2619,10 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
         # than one assignment of letters to it. Stage 2 is untouched by that
         # change -- the completion library came out byte identical -- so the
         # whole of the difference is stage 1's 38.41% -> 43.49%.
-        # 0.32788 rigid, 0.37124 once stage 1 searched the residue SHAPE, and
-        # 0.54296 once the Z/S combinations were added. Stage 2 for hold-I is
-        # untouched throughout -- 4302/5040 in all three.
-        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.5430, places=4)
+        # 0.32788 rigid; 0.37124 once stage 1 searched the residue SHAPE;
+        # 0.54296 with the Z/S combinations; 0.61995 with the O pair as well.
+        # Stage 2 for hold-I is untouched throughout -- 4302/5040 in all four.
+        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.6199, places=4)
 
 
 # A bag-1 ordering the standard assignment realises whose *first* DFS solution

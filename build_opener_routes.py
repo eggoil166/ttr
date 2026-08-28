@@ -168,17 +168,25 @@ _COMPLETION_PREFIX = 4
 #
 #     withhold I    717/840 = 85.357%
 #     withhold Z/S  577/840 = 68.690%
-#     withhold O    388/840 = 46.190%   (not built; see the coverage report)
+#     withhold O    388/840 = 46.190%
 #
-# Get this order wrong and the runtime commits a 68.7% route where an 85.4%
-# one was available, on 1588 of the 5040 orderings, and NOTHING IN THE FUNNEL
-# SAYS SO -- both routes commit, both run six locks, and only the stage-2
-# conversion differs. ``ValueOrderedLibraryTest`` pins it against the runtime.
+# Get this order wrong and the runtime commits a 46.2% route where an 85.4%
+# one was available, and NOTHING IN THE FUNNEL SAYS SO -- both routes commit,
+# both run six locks, both leave a residue some completion is keyed to, and
+# only the stage-2 conversion differs. ``ValueOrderedLibraryTest`` pins it
+# against the runtime, including a positive control that feeds the identical
+# routes in reverse and watches the runtime take the cheaper one.
+#
+# The spread widened when the O pair was added: the gap between the best and
+# worst combination a contested bag can offer went from 16.7 points (85.357
+# against 68.690) to 39.2 (85.357 against 46.190).
 _COMBINATIONS: tuple[tuple[str, str], ...] = (
     ("standard", "I"),
     ("mirrored", "I"),
     ("standardZ", "Z"),
     ("mirroredS", "S"),
+    ("standardO", "O"),
+    ("mirroredO", "O"),
 )
 
 # Mirroring the board across its vertical axis swaps the chiral pieces. Used to
