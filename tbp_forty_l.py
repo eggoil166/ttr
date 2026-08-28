@@ -157,37 +157,58 @@ def resolve(board: Board, location: dict):
     lock from the numbers — is what turns a convention mismatch into a visible
     refusal instead of a piece placed one cell off for the rest of the game.
 
-    The search runs on hard-drop placements only, which is a safe subset to
-    *suggest* from. It is not a safe subset to *reconcile* against: the frontend
+    Two things make this harder than looking up a coordinate.
+
+    **The search runs on hard-drop placements only.** That is a safe subset to
+    *suggest* from and not a safe subset to *reconcile* against: the frontend
     enumerates soft drops, and it reports the lock that actually happened rather
-    than the one that was asked for — so a piece whose lock delay expired part
-    way through its sequence can settle in a tuck no hard drop reaches. Missing
-    that costs the whole rest of the game, so the expensive enumeration is worth
-    running on the one message per piece that needs it, and only when the cheap
-    one came up empty.
+    than the one that was asked for, so a piece whose lock delay expired part
+    way through its sequence can settle in a tuck no hard drop reaches. The
+    expensive enumeration is worth running on the one message per piece that
+    needs it, once the cheap one has come up empty.
+
+    **TBP carries no hold flag**, so whether the move held is inferred from the
+    piece letter. Every enumeration is searched for a lock agreeing with that
+    inference *before* any is allowed to disagree with it — the order matters,
+    because taking a hard-drop lock with the wrong `used_hold` over a soft-drop
+    lock with the right one puts the wrong piece in our hold slot, and from
+    there we simulate a different piece every turn while the grid still looks
+    plausible. A stack that drifts a few rows taller than the engine's, with the
+    placed-cell count still agreeing, is what that looks like from outside.
     """
     used_hold = board.current is not None and board.current.piece != str(
         location["type"]
     )
-    for include_soft_drop in (False, True):
-        candidates = matching_locks(
-            board, location, include_soft_drop=include_soft_drop
-        )
-        if not candidates:
-            continue
-        if include_soft_drop:
-            # Worth one line each time: it is the difference between "our model
-            # drifted" and "the frontend played a tuck we cannot suggest", and
-            # the two have completely different fixes.
+    enumerations = {
+        soft: matching_locks(board, location, include_soft_drop=soft)
+        for soft in (False, True)
+    }
+    for soft in (False, True):
+        for lock in enumerations[soft]:
+            if lock.used_hold == used_hold:
+                if soft:
+                    # Worth one line each time: it is the difference between
+                    # "our model drifted" and "the frontend played a tuck we
+                    # cannot suggest", and the two have different fixes.
+                    print(
+                        f"reproduced {location} only via the soft-drop enumeration",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                return lock
+    for soft in (False, True):
+        if enumerations[soft]:
+            # Reachable, but only by disagreeing about the hold. That is correct
+            # exactly when the current and held pieces are the same letter, and
+            # a silent guess otherwise, so say which one this was.
             print(
-                f"reproduced {location} only via the soft-drop enumeration",
+                f"resolving {location} needed used_hold={not used_hold}, not the "
+                f"inferred {used_hold} (current={board.current and board.current.piece}, "
+                f"hold={board.hold})",
                 file=sys.stderr,
                 flush=True,
             )
-        for lock in candidates:
-            if lock.used_hold == used_hold:
-                return lock
-        return candidates[0]
+            return enumerations[soft][0]
     return None
 
 
@@ -201,21 +222,44 @@ def stack_cells(grid: list[list[str]]) -> int:
     return sum(1 for row in grid for cell in row if cell and cell != "G")
 
 
+def _occupancy(grid: list[list[str]]) -> list[tuple[bool, ...]]:
+    return [tuple(bool(cell) for cell in row) for row in grid]
+
+
+def garbage_shift(ours: Board, theirs: Board) -> int | None:
+    """How many rows of garbage explain the difference, or None if nothing does.
+
+    Garbage is inserted at the bottom, so a board that only gained garbage is
+    our board slid up by some ``k`` with ``k`` fresh rows underneath. Finding a
+    ``k`` that reproduces every row above the new garbage is a much stronger
+    agreement check than counting cells: a queue that has drifted places
+    different pieces, which changes the shape while leaving the count exactly
+    right, so the count alone reports no problem at all.
+    """
+    mine, yours = _occupancy(ours.grid), _occupancy(theirs.grid)
+    for shift in range(BOARD_ROWS):
+        if all(yours[row] == mine[row + shift] for row in range(BOARD_ROWS - shift)):
+            return shift
+    return None
+
+
 def report_divergence(ours: Board, theirs: Board) -> None:
     """Say on stderr when a resync contradicts the board we were carrying.
 
     A `start` mid-game means garbage arrived, which changes the board in ways
-    the protocol cannot express — but it never adds or removes a mino. If the
-    mino counts disagree, our model had already drifted, and every suggestion
-    since was about a board that does not exist. That is worth one loud line: it
-    is otherwise indistinguishable from the bot simply playing badly.
+    the protocol cannot express — but only by pushing our rows up. If no such
+    shift reproduces the position, our model had already drifted, and every
+    suggestion since was about a board that does not exist. That is worth one
+    loud line: it is otherwise indistinguishable from the bot playing badly.
     """
-    mine, yours = stack_cells(ours.grid), stack_cells(theirs.grid)
-    if mine == yours:
+    if garbage_shift(ours, theirs) is not None:
         return
     print(
-        f"desync at resync: our model holds {mine} placed cells, the frontend "
-        f"{yours} (delta {mine - yours}); our hold={ours.hold} theirs={theirs.hold}",
+        f"desync at resync: no garbage shift reproduces the frontend's board. "
+        f"our placed cells {stack_cells(ours.grid)} theirs {stack_cells(theirs.grid)}; "
+        f"our heights {[col_height(ours.grid, c) for c in range(BOARD_COLS)]}; "
+        f"theirs {[col_height(theirs.grid, c) for c in range(BOARD_COLS)]}; "
+        f"our hold={ours.hold} theirs={theirs.hold}",
         file=sys.stderr,
         flush=True,
     )

@@ -470,16 +470,20 @@ class ReconcilingWhatTheFrontendPlayed(unittest.TestCase):
         self.assertEqual(
             SERVER.matching_locks(board, location, include_soft_drop=False), []
         )
-        lock = SERVER.resolve(board, location)
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            lock = SERVER.resolve(board, location)
         self.assertIsNotNone(lock, "the frontend can play this and so must we")
         self.assertEqual(lock.final_state, ("I", 3, 37, 0))
+        self.assertIn("only via the soft-drop enumeration", stream.getvalue())
 
     def test_resolve_still_returns_nothing_for_a_placement_that_is_truly_illegal(self):
         # Floating in mid-air over the well. Neither enumeration reaches it, and
         # a fallback that started inventing locks would be worse than the bug.
         board = self._overhang_board()
         location = SERVER.to_location("I", 3, 20, 0)
-        self.assertIsNone(SERVER.resolve(board, location))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(SERVER.resolve(board, location))
 
 
 class DivergenceReporting(unittest.TestCase):
@@ -530,7 +534,44 @@ class DivergenceReporting(unittest.TestCase):
         with contextlib.redirect_stderr(stream):
             SERVER.report_divergence(ours, theirs)
         self.assertIn("desync at resync", stream.getvalue())
-        self.assertIn("delta 1", stream.getvalue())
+
+    def test_a_drifted_queue_is_caught_even_though_the_cell_count_agrees(self):
+        # The failure that motivated the shape check: a hold inferred wrongly
+        # puts the wrong piece down every turn afterwards, so the boards differ
+        # in shape while holding exactly the same number of cells. Counting
+        # alone reports nothing at all.
+        ours = SERVER.board_from_start(self._start())
+        theirs = SERVER.board_from_start(self._start())
+        for col in range(4):
+            ours.grid[BOARD_ROWS - 1][col] = "O"
+        for col in range(4):
+            theirs.grid[BOARD_ROWS - 1][col + 3] = "I"
+        self.assertEqual(
+            SERVER.stack_cells(ours.grid), SERVER.stack_cells(theirs.grid)
+        )
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            SERVER.report_divergence(ours, theirs)
+        self.assertIn("desync at resync", stream.getvalue())
+
+    def test_garbage_under_a_stack_we_already_had_is_not_a_divergence(self):
+        # Three garbage rows arriving under a stack we were already carrying.
+        # Every one of our rows moves up by three, which is exactly what the
+        # shift search has to recognise.
+        ours = SERVER.board_from_start(self._start())
+        for col in range(4):
+            ours.grid[BOARD_ROWS - 1][col] = "O"
+        rows = [[None] * BOARD_COLS for _ in range(BOARD_ROWS)]
+        for offset in range(3):
+            rows[offset] = ["G"] * BOARD_COLS
+            rows[offset][7] = None
+        rows[3] = ["O"] * 4 + [None] * 6
+        theirs = SERVER.board_from_start(self._start(rows))
+        self.assertEqual(SERVER.garbage_shift(ours, theirs), 3)
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            SERVER.report_divergence(ours, theirs)
+        self.assertEqual(stream.getvalue(), "")
 
 
 class ServerWiring(unittest.TestCase):
