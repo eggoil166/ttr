@@ -6,7 +6,10 @@
 > `py -3 -m unittest`, NOT pytest. Never push, never merge.
 >
 > Nothing under `ttr/`, `data/` or the generators is touched. Everything here
-> is measurement, in `scratch/`, plus this document.
+> is measurement, in `scratch/`, plus this document. `py -3 -m unittest` runs
+> 399 tests with **1 failure and 1 error, both pre-existing** — the sonic-tuck
+> score assertion in `test_agent_package`, and `test_tui` failing to import
+> `textual`. That is the stated baseline exactly; nothing new.
 
 ## TL;DR
 
@@ -147,6 +150,30 @@ solved at seven locks and then **replay-validated on the Python board**:
 Every plan the solver found bridged — zero coordinate failures. **This is the
 opener's own stage-2 number (0.854) at seven locks instead of four.** The
 chain's completability is not in doubt. Only its price is.
+
+## Measurement 4: bridge supply is ample; canonical-residue coverage is not
+
+`scratch/probe_bridge_supply.py`, 20 real opener landings, no solver:
+
+    bridges per landing: mean 508, overhang-free mean 79 (min 20, max 177)
+    residue 1073138892800 reachable on  1/20 landings
+    residue 995910221824 reachable on  4/20 landings
+
+Two things follow, and they pull in opposite directions.
+
+**Every landing offers an overhang-free bridge** — the worst of twenty offered
+twenty of them. So `completion_trigger_max_covered` need never be raised for the
+chain; generate overhang-free bridges and the gate admits them as they are. That
+retires the one thing that blocked the prior investigation's prototype.
+
+**A single canonical residue covers 5–20% of landings.** That is the arithmetic
+the tiling screen already predicted: the bridge chooses three of four available
+pieces, so it offers four of the 35 three-letter multisets, and a residue
+admitting `n` distinct-letter tilings is reachable roughly `n x 4/35` of the
+time. The second residue above admits two and measured 4/20 = 20%; the first
+admits (in practice) one and measured 1/20 = 5%. **The chain's coverage is
+bounded by residue count, not by completability**, which is the mirror image of
+where the opener's shortfall sits.
 
 ## The cost, measured
 
@@ -334,3 +361,4 @@ that this is exactly why the opener needed four combinations to get from 0.33 to
 | `probe_finish_rust.py` | 82% finish coverage for one residue |
 | `probe_three_stage.py` | the three-stage chain, and the `require_all_clear` isolation |
 | `probe_finish.py` | the cell-assignment finish search — kept as the refuted approach |
+| `probe_bridge_supply.py` | 508 bridges a landing, and how rarely one named residue is among them |
