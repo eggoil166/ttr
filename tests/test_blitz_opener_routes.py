@@ -19,6 +19,7 @@ from build_opener_routes import (
     _BAG2_FILLER,
     _COMBINATIONS,
     _HELD_PIECE,
+    _combination_tilings,
     combination_pattern,
     _output_paths,
     _sweep_orderings,
@@ -2196,7 +2197,7 @@ class GeneratedLibraryTest(unittest.TestCase):
         for route in sample:
             pattern_name, bag_order = _route_pattern_and_bag(route)
             pattern = _PATTERNS[pattern_name]
-            tilings = pattern_tilings(pattern)
+            tilings = _combination_tilings(pattern, _HELD[pattern_name])
             expected = pattern_cells(pattern)
 
             start = Board(list(bag_order) + list(_BAG2_FILLER))
@@ -2229,6 +2230,39 @@ class GeneratedLibraryTest(unittest.TestCase):
             checked += 1
         self.assertEqual(checked, 24)
 
+    def test_the_chiral_pair_does_not_collide_the_way_the_mirrors_do(self) -> None:
+        """A structural difference between the two pairs, worth knowing.
+
+        The mirrors collide by construction: ``standard`` and ``mirrored`` both
+        withhold the ``I``, their residues differ only in the board, and the
+        stage-2 key never reads the board -- so every hold-I lookup returns two
+        candidates and ``require_all_clear`` has to pick.
+
+        The chiral pair does not. The mirror map swaps S and Z, so the mirror
+        image of "withhold Z" is "withhold S": each carries a different hold,
+        and the observation carries the hold. Their keys separate on their own.
+
+        So adding the Z/S pair did not double the ambiguity the opener has to
+        resolve at stage 2; it added two unambiguous families beside one
+        ambiguous one. Recorded because the obvious guess is the opposite.
+        """
+        library = PcTransitionLibrary(self.completions)
+        seen = {}
+        for name, held in _COMBINATIONS:
+            bag2 = next(
+                b for c, b in map(_route_pattern_and_bag, self.completions) if c == name
+            )
+            start = completion_start_board(self.residues[name], bag2, held=held)
+            candidates = library.routes_for_observation(_route_observation(start))
+            seen[name] = {_route_pattern_and_bag(c)[0] for c in candidates}
+
+        # The two mirrors see each other.
+        self.assertIn("mirrored", seen["standard"])
+        self.assertIn("standard", seen["mirrored"])
+        # The chiral pair does not see each other.
+        self.assertNotIn("mirroredS", seen["standardZ"])
+        self.assertNotIn("standardZ", seen["mirroredS"])
+
     def test_both_committed_libraries_chain_from_an_empty_board_to_an_empty_board(
         self,
     ) -> None:
@@ -2238,19 +2272,35 @@ class GeneratedLibraryTest(unittest.TestCase):
         this one proves the residue stage 1 leaves is a board stage 2 has a key
         for, and that the runtime picks the right route once it is there.
 
-        The stage-2 key CANNOT tell the two residues apart. ``_route_observation``
-        reads the queue -- current, hold, preview, bag index -- and the standard
-        and mirrored residues differ only in the board, so every stage-2 lookup
-        returns both mirrors' completions for the bag-2 ordering and exactly one
-        of them runs. ``_commit_library_route``'s ``require_all_clear`` filter is
-        the only thing that separates them, and this pins it: committing the
-        wrong mirror would place a piece or two and then bail.
+        The stage-2 key cannot tell two residues on the SAME withheld piece
+        apart. ``_route_observation`` reads the queue -- current, hold, preview,
+        bag index -- and the standard and mirrored residues differ only in the
+        board, so a hold-I lookup returns both mirrors' completions and exactly
+        one of them runs. ``_commit_library_route``'s ``require_all_clear``
+        filter is the only thing separating them, and this pins it: committing
+        the wrong mirror would place a piece or two and then bail.
+
+        Combinations on DIFFERENT withheld pieces mostly key apart, because the
+        observation carries the hold -- see
+        ``test_the_chiral_pair_does_not_collide_the_way_the_mirrors_do``. So
+        the collision is asserted where it exists rather than everywhere.
+
+        Bag-2 orderings are taken from the library rather than hardcoded. The
+        Z/S combinations convert 68.690% of them, so a fixed pair chosen to
+        suit hold-I lands on a genuine stage-2 miss for the others -- which is
+        coverage, not a chaining failure, and would make this test lie about
+        which.
         """
         setup_library = PcTransitionLibrary(self.setups)
         completion_library = PcTransitionLibrary(self.completions)
+        completed_bags: dict[str, list[str]] = {}
+        for route in self.completions:
+            combination, bag2 = _route_pattern_and_bag(route)
+            completed_bags.setdefault(combination, []).append(bag2)
         cleared = 0
         for pattern_name, bag1 in _BAG1.items():
-            for bag2 in ("IJLOSTZ", "TZSOLJI"):
+            bags = completed_bags[pattern_name]
+            for bag2 in (bags[0], bags[len(bags) // 2]):
                 with self.subTest(pattern=pattern_name, bag2=bag2):
                     board = Board(list(bag1) + list(bag2))
                     setup_routes = setup_library.routes_for_observation(
@@ -2270,19 +2320,33 @@ class GeneratedLibraryTest(unittest.TestCase):
                     candidates = completion_library.routes_for_observation(
                         _route_observation(residue)
                     )
-                    # The key collides. Which combinations land on one key
-                    # is not a fixed set once more than one withheld piece is
-                    # in play -- transition_key sorts (current, hold), so a
-                    # hold-I residue and a hold-Z one can share a key when each
-                    # holds the other's current piece -- so this asserts the
-                    # collision and the resolution, not the membership list.
+                    # Every combination sharing this one's withheld piece
+                    # keys here, because only the board tells them apart and
+                    # the key never reads the board. Computed from _HELD rather
+                    # than hardcoded: for hold-I that is two mirrors, for the
+                    # chiral pair it is one, and asserting the count is what
+                    # makes the require_all_clear assertion below mean
+                    # something on the two-candidate case.
                     self.assertIn(
                         f"pco-completion-{pattern_name}-{bag2}",
                         [r.name for r in candidates],
                     )
-                    self.assertGreater(
-                        len(candidates), 1, "the stage-2 key should collide"
-                    )
+                    sharing = {
+                        name
+                        for name, held in _COMBINATIONS
+                        if held == _HELD[pattern_name]
+                    }
+                    keyed_here = {_route_pattern_and_bag(c)[0] for c in candidates}
+                    self.assertLessEqual(sharing, keyed_here)
+                    # A superset, not an equality, and the extra members are
+                    # not noise: ``transition_key`` sorts (current, hold), so a
+                    # hold-Z residue whose current is the I keys identically to
+                    # a hold-I residue whose current is the Z. Observed in the
+                    # committed library at standardZ / bag2 "IJLTOSZ", where a
+                    # ``mirrored`` completion keys onto a hold-Z residue. It is
+                    # safe -- ``require_all_clear`` below discards it -- but it
+                    # is why the membership list cannot be asserted exactly.
+                    self.assertTrue(keyed_here >= sharing)
                     runnable = [
                         candidate
                         for candidate in candidates
@@ -2436,14 +2500,23 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
         # honest.
         self.assertEqual([route.name for route in self._hold_free()], [])
 
-    def test_every_completion_route_expects_the_i_in_hold_on_bag_two(self) -> None:
-        # The other half of what used to be a mismatch. One key, and it is the
-        # key every setup route now presents.
-        keys = {
-            (route.start_observation.hold, route.start_observation.next_queue_bag_index)
-            for route in self.completions
-        }
-        self.assertEqual(keys, {("I", 1)})
+    def test_every_completion_route_expects_its_withheld_piece_in_hold(self) -> None:
+        # The other half of what used to be a mismatch: a completion has to be
+        # keyed to the hold its own stage-1 combination leaves, or the setup
+        # route runs its six locks and converts at zero. One key per withheld
+        # piece now, and each is the key its combination's setup routes
+        # present -- checked per route, not as a set, so a completion filed
+        # under another combination's hold cannot hide in the union.
+        for route in self.completions:
+            combination, _bag2 = _route_pattern_and_bag(route)
+            with self.subTest(route=route.name):
+                self.assertEqual(
+                    (
+                        route.start_observation.hold,
+                        route.start_observation.next_queue_bag_index,
+                    ),
+                    (_HELD[combination], 1),
+                )
 
     def test_sampled_setup_routes_leave_a_residue_a_completion_answers(self) -> None:
         # Replay, not the used_hold proxy, and through the same lookup the
@@ -2455,7 +2528,7 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
             {_route_pattern_and_bag(route)[0] for route in sample}, set(_PATTERNS)
         )
         for route in sample:
-            _pattern_name, bag_order = _route_pattern_and_bag(route)
+            combination, bag_order = _route_pattern_and_bag(route)
             with self.subTest(route=route.name):
                 residue = replay_route(
                     Board(list(bag_order) + list(_BAG2_FILLER)), route
@@ -2463,12 +2536,22 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
                 self.assertIsNotNone(residue)
                 observation = _route_observation(residue)
                 self.assertEqual(
-                    (observation.hold, observation.next_queue_bag_index), ("I", 1)
+                    (observation.hold, observation.next_queue_bag_index),
+                    (_HELD[combination], 1),
                 )
-                # _BAG2_FILLER is one specific bag-2 ordering, so this asserts a
-                # completion exists for THAT tail, which is all a single replay
-                # can say. The population claim is the coverage metadata's.
-                self.assertNotEqual(library.routes_for_observation(observation), ())
+                # _BAG2_FILLER is one specific bag-2 ordering, so this could
+                # only ever assert a completion exists for THAT tail; the
+                # population claim is the coverage metadata's. It is no longer
+                # even that: the Z/S combinations convert 68.690% of bag-2
+                # orderings, so a keyed miss here is coverage, not a defect.
+                # What must still hold is that any route returned is one built
+                # for THIS combination's hold -- a lookup answering with
+                # another combination's completion would be the stranding bug
+                # in a new costume.
+                for candidate in library.routes_for_observation(observation):
+                    self.assertEqual(
+                        candidate.start_observation.hold, _HELD[combination]
+                    )
 
     def test_the_coverage_metadata_records_no_stranded_routes(self) -> None:
         coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
@@ -2521,7 +2604,10 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
         # than one assignment of letters to it. Stage 2 is untouched by that
         # change -- the completion library came out byte identical -- so the
         # whole of the difference is stage 1's 38.41% -> 43.49%.
-        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.3712, places=4)
+        # 0.32788 rigid, 0.37124 once stage 1 searched the residue SHAPE, and
+        # 0.54296 once the Z/S combinations were added. Stage 2 for hold-I is
+        # untouched throughout -- 4302/5040 in all three.
+        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.5430, places=4)
 
 
 # A bag-1 ordering the standard assignment realises whose *first* DFS solution
@@ -2861,10 +2947,18 @@ class SetupRouteRetilingTest(unittest.TestCase):
         Not circular: the comparison is against a search restricted to the
         rigid assignment, computed here, not against the committed file.
         """
-        routes = load_pc_routes_json(SETUP_PATH)
+        # Only the hold-I combinations: "the rigid assignment" is
+        # STANDARD_PCO_HOLD_I and its mirror, and a standardZ route has no
+        # rigid predecessor to preserve -- the whole combination is new.
+        routes = [
+            route
+            for route in load_pc_routes_json(SETUP_PATH)
+            if _HELD[_route_pattern_and_bag(route)[0]] == "I"
+        ]
         sample = _spread(routes, 30)
         self.assertEqual(
-            {_route_pattern_and_bag(route)[0] for route in sample}, set(_PATTERNS)
+            {_route_pattern_and_bag(route)[0] for route in sample},
+            {name for name, held in _COMBINATIONS if held == "I"},
         )
         compared = 0
         for route in sample:

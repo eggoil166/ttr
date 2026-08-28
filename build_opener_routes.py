@@ -56,17 +56,18 @@ Two libraries come out of this, both committed:
 
 Both libraries are built for the hold-enabled configuration, and under
 ``RecoveryConfig.allow_hold=False`` neither can complete. Counted on the
-committed artefacts, every one of the 3780 setup routes uses hold on at
+committed artefacts, every one of the 7560 setup routes uses hold on at
 least one target -- that is enforced by ``require_hold`` at the DFS base case,
-because a setup route that never picks the I up leaves a residue no completion
-is keyed to. What ``allow_hold=False`` actually does:
+because a setup route that never picks its withheld piece up leaves a residue
+no completion is keyed to. What ``allow_hold=False`` actually does:
 
-* Every setup route dies at its first hold-using target. 1786 carry it at
+* Every setup route dies at its first hold-using target. 3516 carry it at
   index 0, so they never emit and never charge ``route_commit``; the remaining
-  1994 place one to five pieces and then charge ``route_bail``.
-* Stage 2 is dead outright, the 678 hold-free completions included: every
-  completion route is keyed ``(hold='I', next_queue_bag_index=1)``, and a run
-  that never holds cannot present that observation.
+  4044 place one to five pieces and then charge ``route_bail``.
+* Stage 2 is dead outright, the 1788 hold-free completions included: every
+  completion route is keyed ``(hold=<its combination's withheld piece>,
+  next_queue_bag_index=1)``, and a run that never holds cannot present any of
+  those observations.
 
 So the failure mode to expect under ``allow_hold=False`` is not silence. It is
 partial stage-1 execution that can never complete, plus bails. It was worse
