@@ -17,6 +17,9 @@ from build_opener_routes import (
     COVERAGE_PATH,
     SETUP_PATH,
     _BAG2_FILLER,
+    _COMBINATIONS,
+    _HELD_PIECE,
+    combination_pattern,
     _output_paths,
     _sweep_orderings,
     _sweep_setup_routes,
@@ -2013,11 +2016,11 @@ class MainWiringTest(unittest.TestCase):
         swept: list[tuple[str, ...]] = []
         completed: list[tuple[str, ...]] = []
 
-        def fake_sweep(pattern, pattern_name, orderings):
+        def fake_sweep(pattern, pattern_name, orderings, held=_HELD_PIECE):
             swept.append(tuple(orderings))
             return (), ("IJLOSTZ",), ("IJLOSTZ",), None, {"orderings_solved": 1}
 
-        def fake_completions(residue, orderings, *, name):
+        def fake_completions(residue, orderings, *, name, held=_HELD_PIECE):
             completed.append(tuple(orderings))
             return (), {"orderings_rate": 0.5}
 
@@ -2054,8 +2057,10 @@ class MainWiringTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _saved, swept, completed = self._run([], Path(tmp))
 
-            self.assertEqual([len(o) for o in swept], [5040, 5040])
-            self.assertEqual([len(o) for o in completed], [5040, 5040])
+            self.assertEqual([len(o) for o in swept], [5040] * len(_COMBINATIONS))
+            self.assertEqual(
+                [len(o) for o in completed], [5040] * len(_COMBINATIONS)
+            )
 
     def test_a_truncated_run_cannot_touch_the_canonical_paths(self) -> None:
         # The irreversible one. Not just "it wrote the smoke paths" but "the
@@ -2078,8 +2083,8 @@ class MainWiringTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _saved, swept, completed = self._run(["--bag1-limit", "60"], Path(tmp))
 
-            self.assertEqual([len(o) for o in swept], [60, 60])
-            self.assertEqual([len(o) for o in completed], [60, 60])
+            self.assertEqual([len(o) for o in swept], [60] * len(_COMBINATIONS))
+            self.assertEqual([len(o) for o in completed], [60] * len(_COMBINATIONS))
 
     def test_a_full_size_limit_still_writes_smoke_paths(self) -> None:
         # --bag1-limit 5040 truncates nothing, so the flag name suggests it is
@@ -2088,7 +2093,7 @@ class MainWiringTest(unittest.TestCase):
             root = Path(tmp)
             saved, swept, _completed = self._run(["--bag1-limit", "5040"], root)
 
-            self.assertEqual([len(o) for o in swept], [5040, 5040])
+            self.assertEqual([len(o) for o in swept], [5040] * len(_COMBINATIONS))
             self.assertEqual(
                 saved, [root / "setup.smoke.json", root / "completion.smoke.json"]
             )
@@ -2101,11 +2106,20 @@ class MainWiringTest(unittest.TestCase):
 _STANDARD_BAG1 = "ISTZLOJ"
 _MIRRORED_BAG1 = "IZTSJOL"
 
-_PATTERNS = {
-    "standard": STANDARD_PCO_HOLD_I,
-    "mirrored": MIRRORED_PCO_HOLD_I,
+# Every (shape, withheld piece) combination the generator emits, in its
+# emission order. Two shapes x two withheld pieces since the Z/S pair was
+# added; the two hold-I ones keep the bare names the first library used,
+# because route names embed them and _route_pattern_and_bag splits on them.
+_PATTERNS = {name: combination_pattern(name) for name, _held in _COMBINATIONS}
+_HELD = dict(_COMBINATIONS)
+# One bag-1 ordering each combination covers -- the first, found by sweeping.
+# Used to rebuild a residue without replaying the library.
+_BAG1 = {
+    "standard": _STANDARD_BAG1,
+    "mirrored": _MIRRORED_BAG1,
+    "standardZ": "IJLOSTZ",
+    "mirroredS": "IJLOSZT",
 }
-_BAG1 = {"standard": _STANDARD_BAG1, "mirrored": _MIRRORED_BAG1}
 
 
 def _route_pattern_and_bag(route: PcRoute) -> tuple[str, str]:
@@ -2141,7 +2155,7 @@ class GeneratedLibraryTest(unittest.TestCase):
         cls.setups = load_pc_routes_json(SETUP_PATH)
         cls.completions = load_pc_routes_json(COMPLETION_PATH)
         cls.residues = {
-            name: residue_board(_BAG1[name], pattern=pattern)
+            name: residue_board(_BAG1[name], pattern=pattern, held=_HELD[name])
             for name, pattern in _PATTERNS.items()
         }
 
@@ -2206,7 +2220,9 @@ class GeneratedLibraryTest(unittest.TestCase):
         checked = 0
         for route in sample:
             pattern_name, bag2 = _route_pattern_and_bag(route)
-            start = completion_start_board(self.residues[pattern_name], bag2)
+            start = completion_start_board(
+                self.residues[pattern_name], bag2, held=_HELD[pattern_name]
+            )
             result = replay_route(start, route)
             self.assertIsNotNone(result, f"{route.name} did not replay")
             self.assertTrue(board_is_empty(result), f"{route.name} did not clear")
@@ -2240,33 +2256,42 @@ class GeneratedLibraryTest(unittest.TestCase):
                     setup_routes = setup_library.routes_for_observation(
                         _route_observation(board)
                     )
-                    self.assertEqual(
-                        [r.name for r in setup_routes],
-                        [f"pco-setup-{pattern_name}-{bag1}"],
-                    )
-                    residue = replay_route(board, setup_routes[0])
+                    # Not the only one any more: several combinations can
+                    # cover one bag-1 ordering and they all key here. Which of
+                    # them the runtime picks is ValueOrderedLibraryTest's
+                    # subject; this test follows a named one through.
+                    wanted = f"pco-setup-{pattern_name}-{bag1}"
+                    self.assertIn(wanted, [r.name for r in setup_routes])
+                    route = next(r for r in setup_routes if r.name == wanted)
+                    residue = replay_route(board, route)
                     self.assertIsNotNone(residue)
                     self.assertFalse(board_is_empty(residue))
 
                     candidates = completion_library.routes_for_observation(
                         _route_observation(residue)
                     )
-                    self.assertEqual(
-                        sorted(r.name for r in candidates),
-                        sorted(
-                            f"pco-completion-{name}-{bag2}" for name in _PATTERNS
-                        ),
-                        "the stage-2 key should collide across the two mirrors",
+                    # The key collides. Which combinations land on one key
+                    # is not a fixed set once more than one withheld piece is
+                    # in play -- transition_key sorts (current, hold), so a
+                    # hold-I residue and a hold-Z one can share a key when each
+                    # holds the other's current piece -- so this asserts the
+                    # collision and the resolution, not the membership list.
+                    self.assertIn(
+                        f"pco-completion-{pattern_name}-{bag2}",
+                        [r.name for r in candidates],
+                    )
+                    self.assertGreater(
+                        len(candidates), 1, "the stage-2 key should collide"
                     )
                     runnable = [
-                        route
-                        for route in candidates
-                        if route_reaches_empty(residue, route, allow_hold=True)
+                        candidate
+                        for candidate in candidates
+                        if route_reaches_empty(residue, candidate, allow_hold=True)
                     ]
                     self.assertEqual(
                         [r.name for r in runnable],
                         [f"pco-completion-{pattern_name}-{bag2}"],
-                        "exactly the matching mirror should run on this residue",
+                        "exactly the matching combination should run here",
                     )
 
                     # And the runtime resolves the collision the same way,
@@ -2294,7 +2319,7 @@ class GeneratedLibraryTest(unittest.TestCase):
                     self.assertEqual(state.funnel.route_miss_unresolvable, 0)
                     self.assertEqual(state.funnel.route_miss_defective, 0)
                     cleared += 1
-        self.assertEqual(cleared, 4)
+        self.assertEqual(cleared, 2 * len(_BAG1))
 
 
 class ProbeHarnessTest(unittest.TestCase):
@@ -2458,22 +2483,40 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
         # Recomputed from the parts rather than trusted: opener_pc_rate is the
         # headline number every later measurement is compared against, and it
         # is written by the same run that wrote the parts.
+        #
+        # It cannot be collapsed to one multiplication any more. Each ordering
+        # converts at the stage-2 rate of the combination the RUNTIME will
+        # commit for it -- the first in emission order that covers it -- and
+        # those rates now differ (85.357% withholding the I, 68.690%
+        # withholding the chiral piece). So the sum is over combinations,
+        # weighted by how many orderings each is the committed one for.
         coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
         combined = coverage["stage1"]["combined"]
-        # The generator weights the two patterns' keyable counts by their own
-        # stage-2 rates. Collapsing that to one multiplication is only valid
-        # while the rates agree, which they do because the mirrored residue is
-        # the standard one reflected -- so assert it rather than assume it.
+        attributed = {
+            name: coverage["stage1"][name]["orderings_attributed"]
+            for name, _held in _COMBINATIONS
+        }
+        # The attribution must partition the keyable orderings, or the weights
+        # are being counted twice or lost.
+        self.assertEqual(sum(attributed.values()), combined["orderings_keyable"])
+        product = (
+            sum(
+                attributed[name] * coverage["stage2"][name]["orderings_rate"]
+                for name, _held in _COMBINATIONS
+            )
+            / combined["orderings_tested"]
+        )
+        self.assertAlmostEqual(coverage["opener_pc_rate"], product, places=9)
+        # And the mirror pair still agrees with itself, which is the
+        # independent check on the second sweep of each shape.
         self.assertEqual(
             coverage["stage2"]["standard"]["orderings_rate"],
             coverage["stage2"]["mirrored"]["orderings_rate"],
         )
-        product = (
-            combined["orderings_keyable"]
-            * coverage["stage2"]["standard"]["orderings_rate"]
-            / combined["orderings_tested"]
+        self.assertEqual(
+            coverage["stage2"]["standardZ"]["orderings_rate"],
+            coverage["stage2"]["mirroredS"]["orderings_rate"],
         )
-        self.assertAlmostEqual(coverage["opener_pc_rate"], product, places=9)
         # 0.3279 before stage 1 started searching for the residue SHAPE rather
         # than one assignment of letters to it. Stage 2 is untouched by that
         # change -- the completion library came out byte identical -- so the
@@ -2945,6 +2988,132 @@ class SetupRouteRetilingTest(unittest.TestCase):
 
     def test_an_empty_tiling_set_is_a_miss_not_a_crash(self) -> None:
         self.assertIsNone(build_setup_route(_PCO_BAG_ORDER, tilings=()))
+
+
+class ValueOrderedLibraryTest(unittest.TestCase):
+    """The setup library must be written best-stage-2-rate first.
+
+    Every combination shares one stage-1 key: the empty board observes
+    ``(current=bag1[0], hold=None, preview=bag1[1:6], bag_index=1)`` whatever
+    the route intends to withhold. So a bag covered by both a hold-``I``
+    combination and a hold-``Z``/``S`` one offers two candidates under one key,
+    and ``_commit_library_route`` commits the first that resolves -- in library
+    order. The choice is made at the empty board, before bag 2 is visible, so
+    it cannot be made on the board and has to be made at generation time.
+
+    Getting it wrong costs 85.357% - 68.690% = 16.7 points of stage-2
+    conversion on every contested ordering, and **nothing in the funnel says
+    so**: both routes commit, both emit six targets, both leave a residue a
+    completion is keyed to. Only the conversion rate differs.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.setups = load_pc_routes_json(SETUP_PATH)
+        cls.library = PcTransitionLibrary(cls.setups)
+        cls.rank = {name: index for index, (name, _held) in enumerate(_COMBINATIONS)}
+        cls.hold_i = {name for name, held in _COMBINATIONS if held == "I"}
+        cls.by_order: dict[str, list[str]] = {}
+        for route in cls.setups:
+            combination, bag_order = _route_pattern_and_bag(route)
+            cls.by_order.setdefault(bag_order, []).append(combination)
+
+    def _contested(self) -> list[str]:
+        """Orderings both a hold-I and a non-hold-I combination cover."""
+        return sorted(
+            order
+            for order, names in self.by_order.items()
+            if any(name in self.hold_i for name in names)
+            and any(name not in self.hold_i for name in names)
+        )
+
+    def test_the_file_is_written_in_descending_stage_two_value_order(self) -> None:
+        # The cheap guard. Necessary but nowhere near sufficient on its own --
+        # it says the file is sorted, not that sorting is what protects the
+        # rate. The runtime tests below say that.
+        ranks = [
+            self.rank[_route_pattern_and_bag(route)[0]] for route in self.setups
+        ]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertEqual(set(ranks), set(self.rank.values()))
+
+    def test_the_runtime_commits_the_hold_i_route_where_both_exist(self) -> None:
+        contested = self._contested()
+        # Guard against the sample degenerating: if retiling ever made the
+        # hold-I combinations cover everything the others do, there would be
+        # no contested orderings and the loop would assert nothing.
+        self.assertGreater(len(contested), 100)
+        for bag_order in _spread(contested, 8):
+            with self.subTest(bag_order=bag_order):
+                state = _CommitmentState()
+                board = Board(list(bag_order) + list(_BAG2_FILLER))
+
+                emitted, gap = _commit_library_route(
+                    board, state, _cheap_pc(), self.library
+                )
+
+                self.assertIsNotNone(emitted)
+                self.assertFalse(gap)
+                committed, _order = _route_pattern_and_bag(state.route)
+                self.assertIn(committed, self.hold_i, "committed the cheaper route")
+
+    def test_the_committed_route_leaves_the_i_in_hold_on_a_contested_bag(self) -> None:
+        # The same claim one level down, in the units the value order is about:
+        # not "which route name" but "which piece the residue is holding",
+        # which is what decides whether the 85.357% completions are reachable.
+        for bag_order in _spread(self._contested(), 8):
+            with self.subTest(bag_order=bag_order):
+                state = _CommitmentState()
+                board = Board(list(bag_order) + list(_BAG2_FILLER))
+                _commit_library_route(board, state, _cheap_pc(), self.library)
+
+                residue = replay_route(
+                    Board(list(bag_order) + list(_BAG2_FILLER)), state.route
+                )
+
+                self.assertIsNotNone(residue)
+                self.assertEqual(_route_observation(residue).hold, "I")
+
+    def test_a_wrongly_ordered_library_commits_the_lower_value_route(self) -> None:
+        """The positive control: file order is what decides, so it must be right.
+
+        Without this the two tests above could pass because a hold-I route
+        happens to be the only executable one, and the ordering would be doing
+        no work. This feeds the runtime the identical routes in the opposite
+        order and shows it takes the other one -- which is the failure mode
+        being guarded against, reproduced on demand.
+        """
+        reversed_library = PcTransitionLibrary(
+            tuple(
+                sorted(
+                    self.setups,
+                    key=lambda route: -self.rank[_route_pattern_and_bag(route)[0]],
+                )
+            )
+        )
+        flipped = 0
+        for bag_order in _spread(self._contested(), 8):
+            state = _CommitmentState()
+            board = Board(list(bag_order) + list(_BAG2_FILLER))
+
+            emitted, _gap = _commit_library_route(
+                board, state, _cheap_pc(), reversed_library
+            )
+
+            if emitted is None:
+                continue
+            committed, _order = _route_pattern_and_bag(state.route)
+            if committed not in self.hold_i:
+                flipped += 1
+                residue = replay_route(
+                    Board(list(bag_order) + list(_BAG2_FILLER)), state.route
+                )
+                # And the residue is holding something else, so the 85.357%
+                # completion library is not keyed to it at all.
+                self.assertNotEqual(_route_observation(residue).hold, "I")
+        self.assertGreater(
+            flipped, 0, "reversing the library changed nothing -- order is not load-bearing?"
+        )
 
 
 class OpenerRouteLibraryLoaderTest(unittest.TestCase):

@@ -29,9 +29,12 @@ moment someone reaches for a quick check after a long run died.
 Two libraries come out of this, both committed:
 
 * ``pco_setup_routes.json`` -- six locks that build a PCO residue, keyed by the
-  observation at the empty board. Generated for both the standard and the
-  mirrored residue; an ordering realising both gets two entries under one key
-  and the runtime commits whichever resolves first.
+  observation at the empty board. Generated for each (shape, withheld piece)
+  combination in ``_COMBINATIONS``; an ordering several of them realise gets
+  several entries under one key and **the runtime commits whichever resolves
+  first, which is whichever was emitted first**. That is why ``_COMBINATIONS``
+  is in descending stage-2 value order and why reordering it is a behaviour
+  change, not a cosmetic one -- see the comment on it.
 
   Stage 1 searches for the residue *shape* -- the twenty-four cells -- and not
   for one assignment of letters to them. ``pattern_tilings`` enumerates every
@@ -42,10 +45,14 @@ Two libraries come out of this, both committed:
   because the two arrangements need the three pieces in different orders and a
   bag deals them in one order.
 * ``pco_completion_routes.json`` -- four locks that perfect-clear a residue,
-  keyed by the observation at the residue. The two patterns' residues are
-  reached with the same hold and the same queue, so their routes collide on
-  every key; the runtime tells them apart by replaying to empty
-  (``_commit_library_route(..., require_all_clear=True)``).
+  keyed by the observation at the residue. Two combinations on the same
+  withheld piece are reached with the same hold and the same queue, so their
+  routes collide on every key; the runtime tells them apart by replaying to
+  empty (``_commit_library_route(..., require_all_clear=True)``). Combinations
+  on DIFFERENT withheld pieces mostly key apart, because the observation
+  carries the hold -- but not always, since ``transition_key`` sorts
+  ``(current, hold)`` and a hold-I residue whose current is the Z keys with a
+  hold-Z residue whose current is the I. The all-clear filter covers that too.
 
 Both libraries are built for the hold-enabled configuration, and under
 ``RecoveryConfig.allow_hold=False`` neither can complete. Counted on the
@@ -118,9 +125,8 @@ from ttr.cli import _board_from_blitz_rust_boundary
 _BAG2_FILLER = "IJLOSTZ"
 
 _PIECES = "IJLOSTZ"
-# The piece both PCO cell assignments withhold, and therefore the piece a
-# stage-1 residue must be holding for any completion route to key to it: every
-# one of the 8604 completions carries ``(hold='I', next_queue_bag_index=1)``.
+# The piece both PCO cell assignments withhold by default, and the piece the
+# original two-combination library keyed every completion to.
 _HELD_PIECE = "I"
 # Every bag is a permutation of the seven pieces, so both stages enumerate the
 # same 5040 orderings -- bag 1 as the input to the setup search, bag 2 as the
@@ -140,6 +146,39 @@ _COMPLETION_LOCKS = 4
 # Everything past the fourth piece of bag 2 is therefore irrelevant to the
 # solve, which is what collapses 5040 orderings into 840 solves.
 _COMPLETION_PREFIX = 4
+
+# The (shape, withheld piece) combinations one run sweeps, IN DESCENDING
+# STAGE-2 VALUE ORDER. That order is not cosmetic and it is not a sort applied
+# to the output: it is the order the routes are appended to the library, which
+# is the order ``PcTransitionLibrary`` indexes them in, which is the order
+# ``recovery._commit_library_route`` walks its candidates in -- and it commits
+# the FIRST one that resolves.
+#
+# Every combination shares one stage-1 key. The empty board observes
+# ``(current=bag1[0], hold=None, preview=bag1[1:6], bag_index=1)`` whatever the
+# route intends to withhold, so a bag covered by three combinations offers
+# three candidates under one key and the runtime takes whichever is earliest.
+# The choice is made before bag 2 is visible, so it cannot be made on the
+# board; it has to be made here, at generation time, by emitting the
+# combination with the best stage-2 rate first.
+#
+# Measured stage-2 rates over the whole 840-prefix key space, which is where
+# the order comes from:
+#
+#     withhold I    717/840 = 85.357%
+#     withhold Z/S  577/840 = 68.690%
+#     withhold O    388/840 = 46.190%   (not built; see the coverage report)
+#
+# Get this order wrong and the runtime commits a 68.7% route where an 85.4%
+# one was available, on 1588 of the 5040 orderings, and NOTHING IN THE FUNNEL
+# SAYS SO -- both routes commit, both run six locks, and only the stage-2
+# conversion differs. ``ValueOrderedLibraryTest`` pins it against the runtime.
+_COMBINATIONS: tuple[tuple[str, str], ...] = (
+    ("standard", "I"),
+    ("mirrored", "I"),
+    ("standardZ", "Z"),
+    ("mirroredS", "S"),
+)
 
 # Mirroring the board across its vertical axis swaps the chiral pieces. Used to
 # predict the mirrored pattern's bag-1 coverage from the standard pattern's, as
@@ -296,6 +335,21 @@ def pattern_tilings(pattern: Pattern) -> tuple[Pattern, ...]:
     return _tilings_for(key)
 
 
+def _combination_tilings(pattern: Pattern, held: str) -> tuple[Pattern, ...]:
+    """Tilings of ``pattern``'s shape by the six pieces other than ``held``.
+
+    ``pattern`` itself is returned first when it is one of them, so the
+    hold-``I`` combinations keep the exact search order -- and therefore the
+    exact routes -- the previously committed library carries.
+    """
+    tilings = enumerate_tilings(
+        pattern_cells(pattern), [piece for piece in _PIECES if piece != held]
+    )
+    if pattern in tilings:
+        return (pattern,) + tuple(t for t in tilings if t != pattern)
+    return tilings
+
+
 def build_setup_route(
     bag_order: str,
     *,
@@ -430,6 +484,7 @@ def residue_board(
     *,
     pattern: Pattern = STANDARD_PCO_HOLD_I,
     bag2: str = _BAG2_FILLER,
+    held: str = _HELD_PIECE,
 ) -> Board:
     """The board left after the stage-1 setup route for ``bag_order`` executes.
 
@@ -437,7 +492,11 @@ def residue_board(
     realise: a caller that read a miss as a residue would solve completions
     against an empty board and emit routes keyed to one.
     """
-    route = build_setup_route(bag_order, pattern=pattern)
+    tilings = _combination_tilings(pattern, held)
+    route = build_setup_route(
+        bag_order, pattern=tilings[0] if tilings else pattern,
+        tilings=tilings, require_hold=held,
+    )
     if route is None:
         raise RouteValidationError(f"{bag_order} cannot realise the pattern")
     board = Board(list(bag_order) + list(bag2))
@@ -466,8 +525,17 @@ def completion_start_board(
     bag2: str,
     *,
     mask: int | None = None,
+    held: str = _HELD_PIECE,
 ) -> Board:
-    """``residue``'s grid, with ``bag2`` in the queue and the I still held.
+    """``residue``'s grid, with ``bag2`` in the queue and ``held`` still held.
+
+    ``held`` is the piece the stage-1 combination withheld. It is the only
+    thing that differs between the residues of two combinations on the same
+    shape: the mask is identical, because every tiling of a shape fills the
+    same cells. It is also the whole reason a non-``I`` combination needs its
+    own completion library -- the held piece is one of the four the completion
+    gets to place, and only one of the six tile sets of the sixteen free cells
+    works without an ``I``.
 
     Replaying the six-lock setup once per bag-2 ordering would cost hours for
     nothing: the ordering cannot change the grid, only what is queued behind
@@ -481,7 +549,7 @@ def completion_start_board(
     """
     return _board_from_blitz_rust_boundary(
         bag2[0],
-        "I",
+        held,
         bag2[1:6],
         _route_observation(residue).next_queue_bag_index,
         initial_mask=residue_mask(residue) if mask is None else mask,
@@ -493,6 +561,7 @@ def _completion_targets(
     start: Board,
     mask: int,
     prefix: str,
+    held: str = _HELD_PIECE,
 ) -> tuple[tuple[PcTarget, ...] | None, bool]:
     """Solve one bag-2 prefix against the residue; return ``(targets, bridged)``.
 
@@ -503,7 +572,7 @@ def _completion_targets(
     """
     result = solve_rust_pc_boundary(
         current=prefix[0],
-        hold="I",
+        hold=held,
         preview=prefix[1:],
         bag_index=_route_observation(start).next_queue_bag_index,
         initial_mask=mask,
@@ -552,6 +621,7 @@ def build_completion_routes(
     orderings: Sequence[str],
     *,
     name: str = "pco-completion",
+    held: str = _HELD_PIECE,
 ) -> tuple[tuple[PcRoute, ...], dict]:
     """Solve the PC completion for each bag-2 ordering against one residue.
 
@@ -574,10 +644,10 @@ def build_completion_routes(
                 f"{len(routes)} solved, {time.time() - started:.0f}s",
                 flush=True,
             )
-        start = completion_start_board(residue, bag2, mask=mask)
+        start = completion_start_board(residue, bag2, mask=mask, held=held)
         prefix = bag2[:_COMPLETION_PREFIX]
         if prefix not in by_prefix:
-            targets, bridged = _completion_targets(start, mask, prefix)
+            targets, bridged = _completion_targets(start, mask, prefix, held)
             by_prefix[prefix] = targets
             bridge_failures += int(not bridged)
         targets = by_prefix[prefix]
@@ -600,6 +670,7 @@ def build_completion_routes(
         "prefixes_solved": solved_prefixes,
         "prefixes_rate": solved_prefixes / len(by_prefix) if by_prefix else 0.0,
         "bridge_failures": bridge_failures,
+        "held": held,
     }
     return tuple(routes), coverage
 
@@ -608,6 +679,7 @@ def _sweep_setup_routes(
     pattern: Pattern,
     pattern_name: str,
     orderings: Sequence[str],
+    held: str = _HELD_PIECE,
 ) -> tuple[tuple[PcRoute, ...], tuple[str, ...], tuple[str, ...], Board, dict]:
     """Build every setup route ``pattern`` admits over ``orderings``.
 
@@ -628,7 +700,7 @@ def _sweep_setup_routes(
     it converts at stage 2 with probability zero, so it must not count towards
     the opener rate and must never be the ordering the residue is taken from.
     """
-    tilings = pattern_tilings(pattern)
+    tilings = _combination_tilings(pattern, held)
     routes: list[PcRoute] = []
     covered: list[str] = []
     keyable: list[str] = []
@@ -638,9 +710,10 @@ def _sweep_setup_routes(
     for index, bag_order in enumerate(orderings):
         route = build_setup_route(
             bag_order,
-            pattern=pattern,
+            pattern=tilings[0],
             name=f"pco-setup-{pattern_name}",
             tilings=tilings,
+            require_hold=held,
         )
         if route is not None:
             board = replay_route(Board(list(bag_order) + list(_BAG2_FILLER)), route)
@@ -648,7 +721,7 @@ def _sweep_setup_routes(
                 raise RouteValidationError(f"setup route {route.name!r} does not replay")
             masks.add(residue_mask(board))
             observation = _route_observation(board)
-            if observation.hold == "I" and observation.next_queue_bag_index == 1:
+            if observation.hold == held and observation.next_queue_bag_index == 1:
                 keyable.append(bag_order)
                 # The residue keys the ENTIRE stage-2 library -- 4302 routes per
                 # pattern, all carrying whatever observation this one board
@@ -676,7 +749,7 @@ def _sweep_setup_routes(
     if residue is None:
         raise RouteValidationError(
             f"every {pattern_name} setup route strands its own residue: no covered "
-            "ordering observes (hold='I', next_queue_bag_index=1)"
+            f"ordering observes (hold={held!r}, next_queue_bag_index=1)"
         )
     if len(masks) != 1:
         # Cannot fire while every tiling ``build_setup_route`` accepts covers
@@ -705,9 +778,21 @@ def _sweep_setup_routes(
         # How many arrangements of the six pieces the DFS was allowed to aim
         # at. 1 is the pre-retiling generator; the PCO residues admit 2.
         "tilings": len(tilings),
+        "held": held,
         "seconds": round(time.time() - started, 1),
     }
     return tuple(routes), tuple(covered), tuple(keyable), residue, stats
+
+
+def combination_pattern(name: str) -> Pattern:
+    """The residue shape a combination name refers to.
+
+    Names are ``<shape><withheld piece>`` with the ``I`` suffix left off, so
+    the two hold-``I`` combinations keep the names ``standard`` and
+    ``mirrored`` the committed library already uses -- route names embed this,
+    and ``_route_pattern_and_bag`` splits on it.
+    """
+    return MIRRORED_PCO_HOLD_I if name.startswith("mirrored") else STANDARD_PCO_HOLD_I
 
 
 def _mirror_ordering(bag_order: str) -> str:
@@ -770,13 +855,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     keyable_by: dict[str, tuple[str, ...]] = {}
     started = time.time()
 
-    for pattern_name, pattern in (
-        ("standard", STANDARD_PCO_HOLD_I),
-        ("mirrored", MIRRORED_PCO_HOLD_I),
-    ):
-        print(f"stage 1 [{pattern_name}]: {len(bag1_orderings)} bag-1 orderings", flush=True)
+    for pattern_name, held in _COMBINATIONS:
+        pattern = combination_pattern(pattern_name)
+        print(
+            f"stage 1 [{pattern_name}]: {len(bag1_orderings)} bag-1 orderings, "
+            f"withholding {held}",
+            flush=True,
+        )
         routes, covered, keyable, residue, stats = _sweep_setup_routes(
-            pattern, pattern_name, bag1_orderings
+            pattern, pattern_name, bag1_orderings, held
         )
         setup_routes.extend(routes)
         covered_by[pattern_name] = covered
@@ -786,31 +873,50 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         print(f"stage 2 [{pattern_name}]: {len(bag2_orderings)} bag-2 orderings", flush=True)
         pattern_completions, completion_stats = build_completion_routes(
-            residue, bag2_orderings, name=f"pco-completion-{pattern_name}"
+            residue,
+            bag2_orderings,
+            name=f"pco-completion-{pattern_name}",
+            held=held,
         )
         completion_routes.extend(pattern_completions)
         stage2[pattern_name] = completion_stats
         print(f"stage 2 [{pattern_name}]: {completion_stats}", flush=True)
         clear_legal_locks_cache()
 
+    # Attribute every ordering to the combination the RUNTIME would commit for
+    # it: the first, in _COMBINATIONS order, that covers it at all. Covered and
+    # not keyable still consumes the ordering -- a stranded route is committed
+    # ahead of a keyable one from a later combination and converts at zero --
+    # which is why this walks `covered` and tests membership of `keyable`
+    # rather than walking `keyable` directly.
+    attributed: dict[str, list[str]] = {name: [] for name, _held in _COMBINATIONS}
+    stranded_attributed: list[str] = []
+    claimed: set[str] = set()
+    for name, _held in _COMBINATIONS:
+        for order in covered_by[name]:
+            if order in claimed:
+                continue
+            claimed.add(order)
+            if order in frozenset(keyable_by[name]):
+                attributed[name].append(order)
+            else:
+                stranded_attributed.append(order)
+    for name, _held in _COMBINATIONS:
+        stage1[name]["orderings_attributed"] = len(attributed[name])
+
     standard = frozenset(covered_by["standard"])
     mirrored = frozenset(covered_by["mirrored"])
-    standard_keyable = frozenset(keyable_by["standard"])
-    mirrored_keyable = frozenset(keyable_by["mirrored"])
-    combined = standard | mirrored
-    # What the runtime can actually convert. Setup routes are emitted standard
-    # first, so an ordering both patterns cover commits the STANDARD route --
-    # which is why this is `mirrored_keyable - standard` and not
-    # `mirrored_keyable - standard_keyable`: a stranded standard route is
-    # committed ahead of a keyable mirrored one and the ordering still converts
-    # at zero.
-    converts = standard_keyable | (mirrored_keyable - standard)
+    combined = frozenset(claimed)
+    converts = frozenset().union(*(frozenset(o) for o in attributed.values()))
     stage1["combined"] = {
         "orderings_tested": len(bag1_orderings),
         "orderings_solved": len(combined),
         "rate": len(combined) / len(bag1_orderings) if bag1_orderings else 0.0,
         "orderings_keyable": len(converts),
         "keyable_rate": len(converts) / len(bag1_orderings) if bag1_orderings else 0.0,
+        # The two hold-I combinations, kept as their own line because every
+        # earlier measurement of this opener is a statement about exactly them.
+        "hold_i_solved": len(standard | mirrored),
         "standard_only": len(standard - mirrored),
         "mirrored_only": len(mirrored - standard),
         "both": len(standard & mirrored),
@@ -822,23 +928,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         == frozenset(_mirror_ordering(order) for order in standard),
     }
 
-    # What the runtime actually achieves. Setup routes are emitted standard
-    # first, so an ordering both patterns cover commits the standard one; only
-    # the mirrored-only orderings ever reach the mirrored completion rate.
-    # Choosing the setup route happens before bag 2 is visible, so covering an
-    # ordering twice buys nothing at stage 2 -- it is a redundancy, not a hedge.
+    # What the runtime actually achieves: each ordering at the stage-2 rate of
+    # the combination that will be committed FOR IT, which is the attribution
+    # above and not the best combination that covers it. The two agree only
+    # because _COMBINATIONS is in descending stage-2 value order; reorder that
+    # tuple and this number falls without anything else changing, which is the
+    # arithmetic statement of why the order is load-bearing.
     #
     # Keyable, not merely covered. A stranded setup route commits, places all
     # six pieces and then converts at zero because no completion is keyed to the
     # observation it leaves, so counting it at stage 2's rate overstates the
-    # opener. That is exactly what the 0.32787981859410426 written into the
-    # committed coverage file was: 1936 covered orderings at 4302/5040, where
-    # the library delivers 1895 keyable ones at 4302/5040 = 0.3209360827664399.
+    # opener.
     denominator = len(bag1_orderings) or 1
     product = (
-        len(standard_keyable) * stage2["standard"]["orderings_rate"]
-        + len(mirrored_keyable - standard) * stage2["mirrored"]["orderings_rate"]
-    ) / denominator
+        sum(
+            len(attributed[name]) * stage2[name]["orderings_rate"]
+            for name, _held in _COMBINATIONS
+        )
+        / denominator
+    )
     coverage = {
         "schema": "ttr.blitz.pco_route_coverage.v1",
         "bag1_limit": args.bag1_limit,
@@ -847,17 +955,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Stage 1 aims at the residue shape, not at one letter assignment.
         # A value of 1 here would mean the rigid generator produced this file.
         "tilings": {
-            "standard": len(pattern_tilings(STANDARD_PCO_HOLD_I)),
-            "mirrored": len(pattern_tilings(MIRRORED_PCO_HOLD_I)),
+            name: len(_combination_tilings(combination_pattern(name), held))
+            for name, held in _COMBINATIONS
         },
+        # The emission order, recorded so a library can be checked against the
+        # order it claims without re-deriving it from route names.
+        "combinations": [list(pair) for pair in _COMBINATIONS],
         "stage1": stage1,
         "stage2": stage2,
         "opener_pc_rate": product,
         "setup_routes": len(setup_routes),
-        # Setup routes that never pick the I up, so the residue they leave is
-        # keyed to nothing in the completion library. They are counted in
-        # setup_routes and excluded from opener_pc_rate; a nonzero value here is
-        # what makes those two disagree.
+        # Setup routes that never pick their withheld piece up, so the residue
+        # they leave is keyed to nothing in the completion library.
         "stage1_stranded_routes": len(setup_routes)
         - sum(len(orders) for orders in keyable_by.values()),
         "completion_routes": len(completion_routes),
