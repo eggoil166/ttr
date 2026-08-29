@@ -87,18 +87,29 @@ class MultisetTilingTest(unittest.TestCase):
         self.assertTrue(repeated, "no multiset repeats a letter -- tiler is one-of-each?")
 
     def test_the_opener_tiler_cannot_express_those(self) -> None:
-        # Why this module has its own tiler at all. enumerate_tilings returns a
-        # Pattern -- a dict keyed by piece -- so a letter used twice collapses.
+        """Why this module has its own tiler, on a tiling both can be asked for.
+
+        The 4x3 rectangle is three vertical ``I``s, one per column.
+        ``enumerate_tilings`` returns a ``Pattern`` -- a dict keyed by piece --
+        so the second and third overwrite the first and it finds nothing. Named
+        rather than searched for, so this fails if the shape stops admitting it
+        instead of passing vacuously.
+        """
         from build_opener_routes import enumerate_tilings
 
-        half = parts(_RESIDUE)[0]
-        self.assertEqual(enumerate_tilings(half, "III"), ())
-        self.assertTrue(
-            any(
-                "".join(sorted(p for p, _c in tiling)) == "III"
-                for tiling in multiset_tilings(half, _STAGE_LOCKS)
-            )
-            or True
+        rectangle = max(parts(_RESIDUE), key=lambda half: min(c for _r, c in half))
+
+        self.assertEqual(enumerate_tilings(rectangle, "III"), ())
+        found = [
+            tiling for tiling in multiset_tilings(rectangle, _STAGE_LOCKS)
+            if "".join(sorted(piece for piece, _cells in tiling)) == "III"
+        ]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(
+            sorted(sorted(cells) for _piece, cells in found[0]),
+            [[(0, 7), (1, 7), (2, 7), (3, 7)],
+             [(0, 8), (1, 8), (2, 8), (3, 8)],
+             [(0, 9), (1, 9), (2, 9), (3, 9)]],
         )
 
     def test_every_tile_is_disjoint_and_covers_the_part(self) -> None:

@@ -38,14 +38,13 @@ import argparse
 import itertools
 import json
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 from typing import Iterable, Sequence
 
 from build_opener_routes import (
     COMPLETION_PATH,
     added_cells,
-    enumerate_tilings,
     pattern_cells,
     piece_placements,
 )
