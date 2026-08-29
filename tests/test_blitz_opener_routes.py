@@ -3908,3 +3908,89 @@ class IntermediateStageRouteTest(unittest.TestCase):
         self.assertIsNone(emitted)
         self.assertTrue(gap)
         self.assertEqual(state.funnel.route_miss_unresolvable, 0)
+
+
+class PreviewPrefixIndexTest(unittest.TestCase):
+    """A route may declare how much of the preview it reads.
+
+    ``transition_key`` keys on all five slots because that is what the board
+    shows. A route that consumes fewer pieces is then keyed to one arbitrary
+    completion of the slots it never reads, and covering the rest costs a copy
+    per completion -- 210 of them for a three-placement route at bag phase 5.
+    Declaring the depth indexes it under the prefix instead.
+    """
+
+    OBSERVATION = PcRouteObservation("I", "O", ("J", "L", "S", "T", "Z"), 5)
+
+    def _route(self, name, preview, depth=None):
+        return PcRoute(
+            name,
+            (_MASK_TARGET,),
+            PcRouteObservation("I", "O", preview, 5),
+            None,
+            depth,
+        )
+
+    def test_a_prefix_route_matches_any_completion_of_the_slots_it_skips(self) -> None:
+        library = PcTransitionLibrary(
+            (self._route("bridge", ("J", "L", "S", "T", "Z"), 2),)
+        )
+        for tail in (("O", "O", "O"), ("Z", "T", "S"), ("I", "I", "I")):
+            with self.subTest(tail=tail):
+                observation = PcRouteObservation("I", "O", ("J", "L", *tail), 5)
+                self.assertEqual(
+                    [r.name for r in library.routes_for_observation(observation)],
+                    ["bridge"],
+                )
+
+    def test_it_does_not_match_a_different_prefix(self) -> None:
+        library = PcTransitionLibrary(
+            (self._route("bridge", ("J", "L", "S", "T", "Z"), 2),)
+        )
+        observation = PcRouteObservation("I", "O", ("J", "S", "S", "T", "Z"), 5)
+        self.assertEqual(library.routes_for_observation(observation), ())
+
+    def test_it_does_not_match_a_different_bag_phase(self) -> None:
+        library = PcTransitionLibrary(
+            (self._route("bridge", ("J", "L", "S", "T", "Z"), 2),)
+        )
+        observation = PcRouteObservation("I", "O", ("J", "L", "S", "T", "Z"), 1)
+        self.assertEqual(library.routes_for_observation(observation), ())
+
+    def test_an_exact_route_outranks_a_prefix_route(self) -> None:
+        # The commit order is the lookup order, so this is what stops a
+        # three-placement bridge displacing a whole route keyed to the same
+        # board.
+        library = PcTransitionLibrary((
+            self._route("bridge", ("J", "L", "S", "T", "Z"), 2),
+            self._route("exact", ("J", "L", "S", "T", "Z")),
+        ))
+        self.assertEqual(
+            [r.name for r in library.routes_for_observation(self.OBSERVATION)],
+            ["exact", "bridge"],
+        )
+
+    def test_a_prefix_route_is_not_also_in_the_exact_index(self) -> None:
+        # Indexed under the prefix INSTEAD of the exact key: an exact entry
+        # would match one board in 210 and mean nothing.
+        library = PcTransitionLibrary(
+            (self._route("bridge", ("J", "L", "S", "T", "Z"), 2),)
+        )
+        self.assertEqual(library._indexed, {})
+        self.assertEqual(len(library._prefix_indexed), 1)
+
+    def test_the_depth_round_trips_and_is_omitted_when_absent(self) -> None:
+        with_depth = self._route("bridge", ("J", "L", "S", "T", "Z"), 2)
+        self.assertEqual(pc_route_to_data(with_depth)["preview_depth"], 2)
+        self.assertEqual(pc_route_from_data(pc_route_to_data(with_depth)), with_depth)
+        without = self._route("plain", ("J", "L", "S", "T", "Z"))
+        self.assertNotIn("preview_depth", pc_route_to_data(without))
+        self.assertIsNone(pc_route_from_data(pc_route_to_data(without)).preview_depth)
+
+    def test_the_committed_libraries_declare_no_depth(self) -> None:
+        # So the opener's selection is untouched by this index existing: with
+        # no prefix routes the lookup skips the whole branch.
+        for path in (SETUP_PATH, COMPLETION_PATH):
+            library = PcTransitionLibrary(load_pc_routes_json(path))
+            self.assertEqual(library._prefix_depths, ())
+            self.assertEqual(library._prefix_indexed, {})

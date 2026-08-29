@@ -61,6 +61,22 @@ class PcRoute:
     # route behaved before the field existed. A library that has not been
     # backfilled therefore selects exactly as it used to.
     start_mask: int | None = None
+    # How many preview slots the route actually depends on, or None for "all
+    # five", which is what every route meant before the field existed.
+    #
+    # ``transition_key`` keys on the whole five-deep preview because that is
+    # what the board shows. A route that consumes fewer pieces than that is
+    # then keyed to one arbitrary completion of the slots it never reads, and
+    # covering the rest means emitting a copy per completion: a three-placement
+    # bridge at bag phase 5 reads two preview slots and would need 210 copies,
+    # turning 1470 distinct bridges into 308,700 entries.
+    #
+    # Declaring the depth indexes the route under the prefix instead. The claim
+    # is the generator's to make and to prove -- a route that reads more slots
+    # than it declares will replay wrongly on a board that shares its prefix --
+    # so generators validate it by replaying against several completions of the
+    # unread slots before emitting.
+    preview_depth: int | None = None
 
 
 @dataclass(frozen=True)
@@ -120,6 +136,8 @@ class PcTransitionLibrary:
 
     def __init__(self, routes: tuple[PcRoute, ...]) -> None:
         indexed: dict[PcTransitionKey, list[PcRoute]] = {}
+        prefix_indexed: dict[tuple, list[PcRoute]] = {}
+        prefix_depths: set[int] = set()
         family_indexed: dict[PcBoundaryFamilyKey, list[PcRoute]] = {}
         phase_indexed: dict[int, list[PcRoute]] = {}
         unkeyed: list[PcRoute] = []
@@ -127,10 +145,23 @@ class PcTransitionLibrary:
             if route.start_observation is None:
                 unkeyed.append(route)
                 continue
-            indexed.setdefault(
-                transition_key(route.start_observation),
-                [],
-            ).append(route)
+            if route.preview_depth is not None:
+                prefix_depths.add(route.preview_depth)
+                # Indexed under the prefix INSTEAD of the exact key, not as
+                # well as: its own full preview is one arbitrary completion of
+                # the slots it never reads, so an exact entry would match one
+                # board in 210 and mean nothing.
+                prefix_indexed.setdefault(
+                    _preview_prefix_key(
+                        route.start_observation, route.preview_depth
+                    ),
+                    [],
+                ).append(route)
+            else:
+                indexed.setdefault(
+                    transition_key(route.start_observation),
+                    [],
+                ).append(route)
             family_indexed.setdefault(
                 boundary_family_key(route.start_observation),
                 [],
@@ -140,6 +171,16 @@ class PcTransitionLibrary:
                 [],
             ).append(route)
         self.routes = routes
+        self._prefix_indexed = {
+            key: tuple(candidate_routes)
+            for key, candidate_routes in prefix_indexed.items()
+        }
+        # The depths actually present, so a lookup costs one dict probe per
+        # depth in use rather than one per possible depth. Collected from what
+        # the routes declared, not from the length of the key tuples: an
+        # observation with a short preview would otherwise register a depth no
+        # route asked for.
+        self._prefix_depths = tuple(sorted(prefix_depths))
         self._indexed = {
             key: tuple(candidate_routes)
             for key, candidate_routes in indexed.items()
@@ -158,7 +199,27 @@ class PcTransitionLibrary:
         self,
         observation: PcRouteObservation,
     ) -> tuple[PcRoute, ...]:
-        return self._indexed.get(transition_key(observation), ()) + self._unkeyed
+        """Exact-key matches first, then prefix matches, then the unkeyed.
+
+        The order is the commit order -- ``_commit_library_route`` takes the
+        first candidate that runs -- so a route that named the whole preview
+        outranks one that named a prefix of it, and both outrank a route that
+        named no board at all. That keeps a library with no prefix routes
+        selecting byte for byte as it did before this index existed.
+        """
+        matches = self._indexed.get(transition_key(observation), ())
+        if self._prefix_indexed:
+            current_hold = _normalized_current_hold(observation)
+            for depth in self._prefix_depths:
+                matches += self._prefix_indexed.get(
+                    (
+                        current_hold,
+                        observation.preview[:depth],
+                        observation.next_queue_bag_index,
+                    ),
+                    (),
+                )
+        return matches + self._unkeyed
 
     def routes_for_board(self, board: Board) -> tuple[PcRoute, ...]:
         """Candidates for ``board``: keyed by the queue, then filtered by cells.
@@ -329,6 +390,8 @@ def pc_route_to_data(route: PcRoute) -> dict[str, Any]:
     # bytes to say what the default already says.
     if route.start_mask is not None:
         data["start_mask"] = route.start_mask
+    if route.preview_depth is not None:
+        data["preview_depth"] = route.preview_depth
     return data
 
 
@@ -344,6 +407,11 @@ def pc_route_from_data(data: object) -> PcRoute:
         start_observation=pc_route_observation_from_data(data.get("start_observation")),
         start_mask=(
             None if data.get("start_mask") is None else int(data["start_mask"])
+        ),
+        preview_depth=(
+            None
+            if data.get("preview_depth") is None
+            else int(data["preview_depth"])
         ),
     )
 
@@ -400,6 +468,17 @@ def _normalized_current_hold(
     if observation.current is None or observation.hold is None:
         return (observation.current, observation.hold)
     return tuple(sorted((observation.current, observation.hold)))
+
+
+def _preview_prefix_key(
+    observation: PcRouteObservation, depth: int
+) -> tuple:
+    """The key a route that reads only ``depth`` preview slots is indexed under."""
+    return (
+        _normalized_current_hold(observation),
+        observation.preview[:depth],
+        observation.next_queue_bag_index,
+    )
 
 
 def transition_key(observation: PcRouteObservation) -> PcTransitionKey:
