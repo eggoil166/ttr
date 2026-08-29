@@ -8,6 +8,7 @@ and a test that took hours would not be run.
 
 from __future__ import annotations
 
+import itertools
 import unittest
 
 from build_chain_routes import (
@@ -19,6 +20,7 @@ from build_chain_routes import (
     _stage_board,
     boundary_phases,
     bridge_family,
+    setup_leftover,
     build_stage_route,
     cells_to_mask,
     multiset_tilings,
@@ -31,6 +33,8 @@ from ttr.agent.blitz.patterns import (
     MIRRORED_PCO_HOLD_I,
     STANDARD_PCO_HOLD_I,
     PcRoute,
+    PcRouteObservation,
+    PcTarget,
     PcTransitionLibrary,
     _route_observation,
     route_board_mask,
@@ -227,53 +231,99 @@ class ChainPreviewDepthTest(unittest.TestCase):
 
 
 class BridgeValueOrderTest(unittest.TestCase):
-    """The bridge library is written best-downstream-conversion first.
+    """The bridge library is ordered by conversion, not by setup count.
 
     Every bridge under one key leaves a different half and a different piece in
     hold, and ``_commit_library_route`` commits the first that resolves. The
-    choice is made at the bag-phase-5 empty board, before bag 3 is visible, so
-    it cannot be made on the board -- it has to be made at generation time, and
-    the only honest input is what the setup stage did with each option.
+    choice is made at the landing, before bag 3 is visible, so it cannot be
+    made on the board.
+
+    Counting setups is the obvious value function and the wrong one: what a
+    setup leaves in hold decides the completion, and the completion library
+    answers 80.5% of bag-3 tails for a held ``I`` against 7.9% for a held
+    ``T``. A family with three setups that convert nothing is worth less than
+    one setup that converts everything, and counting cannot see that.
     """
 
-    def _bridge(self, mask, left, key="JIJL"):
-        return PcRoute(f"chain-bridge-standard-{key}-{mask}-{left}", ())
+    STANDARD = cells_to_mask(region_cells(STANDARD_PCO_HOLD_I))
 
-    def _setup(self, mask, left, head="IJL"):
-        return PcRoute(f"chain-setup-standard-{mask}-{left}{head}", ())
+    @classmethod
+    def setUpClass(cls) -> None:
+        halves = sorted(cells_to_mask(half) for half in parts(_RESIDUE))
+        cls.rich, cls.poor = halves[0], halves[1]
+
+    def _bridge(self, mask, left, key="JIJL"):
+        return PcRoute(f"chain-bridge-standard5-{key}-{mask}-{left}", ())
+
+    def _setup(self, mask, hold, head):
+        """A setup whose three targets leave ``hold + head`` minus them behind."""
+        placed = [piece for piece in head]
+        targets = tuple(
+            PcTarget(piece, 0, 39, index, 0) for index, piece in enumerate(placed)
+        )
+        return PcRoute(f"chain-setup-standard1-{mask}-{hold}{head}", targets)
+
+    def _completions(self, held, head):
+        """A completion for every bag-3 tail the setup could face."""
+        tails = [piece for piece in "IJLOSTZ" if piece not in head]
+        return [
+            PcRoute(
+                f"chain-completion-4-{self.STANDARD}-{held}-{''.join(order)}",
+                (),
+                PcRouteObservation(order[0], held, order[1:] + ("I",), 4),
+                self.STANDARD,
+                _COMPLETION_PREVIEW_DEPTH,
+            )
+            for order in itertools.permutations(tails)
+        ]
 
     def test_the_families_are_read_back_out_of_the_names(self) -> None:
         self.assertEqual(bridge_family(self._bridge(7, "I")), (7, "I"))
-        self.assertEqual(setup_family(self._setup(7, "I")), (7, "I"))
+        self.assertEqual(setup_family(self._setup(7, "I", "JLO")), (7, "I"))
 
-    def test_the_better_converting_family_is_written_first(self) -> None:
-        bridges = [self._bridge(7, "Z"), self._bridge(9, "I")]
-        setups = [self._setup(9, "I", head) for head in ("IJL", "IJO", "IJS")]
-        setups += [self._setup(7, "Z", "IJL")]
+    def test_the_leftover_is_the_piece_the_targets_do_not_place(self) -> None:
+        self.assertEqual(setup_leftover(self._setup(7, "I", "JLO")), "I")
+        self.assertEqual(setup_leftover(self._setup(7, "T", "JLO")), "T")
 
-        ordered, report = value_order_bridges(bridges, setups)
+    def test_one_converting_setup_outranks_three_that_convert_nothing(self) -> None:
+        bridges = [self._bridge(self.poor, "T"), self._bridge(self.rich, "I")]
+        finishes = [self._setup(self.rich, "I", "JLO")]
+        finishes += [self._setup(self.poor, "T", head)
+                     for head in ("JLO", "JLS", "JLZ")]
+        finishes += self._completions("I", "JLO")
 
-        self.assertEqual([bridge_family(r) for r in ordered], [(9, "I"), (7, "Z")])
-        self.assertEqual(report, {"9:I": 3, "7:Z": 1})
+        ordered, report = value_order_bridges(bridges, finishes)
 
-    def test_reversing_the_measurement_reverses_the_order(self) -> None:
-        # The positive control: the order follows the measurement rather than
-        # the mask or the letter.
-        bridges = [self._bridge(7, "Z"), self._bridge(9, "I")]
-        setups = [self._setup(7, "Z", head) for head in ("IJL", "IJO", "IJS")]
-        setups += [self._setup(9, "I", "IJL")]
+        self.assertEqual(
+            [bridge_family(route) for route in ordered],
+            [(self.rich, "I"), (self.poor, "T")],
+        )
+        self.assertEqual(report[f"{self.rich}:I"], 24)
+        self.assertEqual(report.get(f"{self.poor}:T", 0), 0)
 
-        ordered, _report = value_order_bridges(bridges, setups)
+    def test_moving_the_completions_reverses_the_order(self) -> None:
+        # The positive control: the order follows the completions, not the
+        # mask, the letter, or how many setups a family has.
+        bridges = [self._bridge(self.poor, "T"), self._bridge(self.rich, "I")]
+        finishes = [self._setup(self.rich, "I", "JLO")]
+        finishes += [self._setup(self.poor, "T", head)
+                     for head in ("JLO", "JLS", "JLZ")]
+        finishes += self._completions("T", "JLO")
 
-        self.assertEqual([bridge_family(r) for r in ordered], [(7, "Z"), (9, "I")])
+        ordered, _report = value_order_bridges(bridges, finishes)
 
-    def test_a_family_no_setup_converts_sorts_last(self) -> None:
-        bridges = [self._bridge(7, "Z"), self._bridge(9, "I")]
-        setups = [self._setup(9, "I", "IJL")]
+        self.assertEqual(
+            [bridge_family(route) for route in ordered],
+            [(self.poor, "T"), (self.rich, "I")],
+        )
 
-        ordered, _report = value_order_bridges(bridges, setups)
-
-        self.assertEqual([bridge_family(r) for r in ordered], [(9, "I"), (7, "Z")])
+    def test_a_completion_route_is_not_read_as_a_setup(self) -> None:
+        # The two live in one file, and a completion's name does not parse as a
+        # setup family, so the filter is load-bearing rather than tidy.
+        finishes = self._completions("I", "JLO")
+        ordered, report = value_order_bridges([self._bridge(self.rich, "I")], finishes)
+        self.assertEqual(len(ordered), 1)
+        self.assertEqual(report, {})
 
 
 class ChainCompletionHoldsTest(unittest.TestCase):
@@ -378,37 +428,54 @@ class ChainLibraryTest(unittest.TestCase):
         self.assertEqual(_STAGE_LOCKS + _STAGE_LOCKS + 4, 10)
 
     def test_the_bridge_library_is_written_in_value_order(self) -> None:
-        # The cheap guard: within one key, families appear in non-increasing
-        # order of how many setups converted them. BridgeValueOrderTest pins
-        # what that order is for; this pins that the artefact has it.
-        converts = {}
-        for route in self.setups:
-            family = setup_family(route)
-            converts[family] = converts.get(family, 0) + 1
-        by_key = {}
-        for route in self.bridges:
-            key = route.name.split("-")[3]
-            by_key.setdefault(key, []).append(converts.get(bridge_family(route), 0))
-        contested = [values for values in by_key.values() if len(values) > 1]
-        self.assertTrue(contested, "no key offers two bridges -- order is untested")
-        for values in contested:
-            self.assertEqual(values, sorted(values, reverse=True))
+        """The artefact is in the order the generator's own value function gives.
 
+        Recomputed rather than re-derived: duplicating the value function here
+        would let both drift together. What this pins is that the committed
+        file was actually sorted by it, which is the step a regeneration can
+        silently skip.
+        """
+        from ttr.agent.blitz.opener_routes import OPENER_CHAIN_FINISH_ROUTE_PATH
+        from ttr.agent.blitz.patterns import load_pc_routes_json
+
+        finishes = load_pc_routes_json(OPENER_CHAIN_FINISH_ROUTE_PATH)
+        ordered, report = value_order_bridges(self.bridges, finishes)
+
+        self.assertEqual(
+            [route.name for route in self.bridges],
+            [route.name for route in ordered],
+        )
+        # And the value function is discriminating: a family leaving an I is
+        # worth more than one leaving a T, which is the whole reason the order
+        # is not the setup count.
+        best = max(report.items(), key=lambda item: item[1])
+        self.assertTrue(best[0].endswith(":I"), best)
 
 class ChainCompletesThroughTheRuntimeTest(unittest.TestCase):
     """The claim, end to end: a SECOND perfect clear, from libraries alone.
 
     Drives ``_default_pc_hook`` from a fresh board with the opener and chain
     libraries loaded and the live solver turned down to nothing, so every
-    placement has to come out of a library. Twenty placements is two four-line
-    PCs exactly, and the funnel has to show it: no bails, no defective routes.
+    placement has to come out of a library.
+
+    The bags are **named**, not drawn. A chain completes on 1.7% of bags, so a
+    random-draw test would need hundreds of games to be reliable and would
+    still be flaky; naming them makes the test deterministic and makes a
+    regression legible -- if one of these stops chaining, something moved.
     """
+
+    # Found by scratch/find_chain_bags.py. Four bags rather than one so a
+    # single unlucky change to route ordering does not silently reduce the
+    # coverage this asserts to nothing.
+    BAGS = (
+        "TJSIOLZZOILTSJSLITOJZLISTZJO",
+        "SOITLJZIOSLTJZISLOJZTOZJTLIS",
+        "ZLTSJIOOSILJZTZLJITSOLIOTZJS",
+        "ZILSJOTJTLZISOTZOLSIJTSZJILO",
+    )
 
     @classmethod
     def setUpClass(cls) -> None:
-        import itertools
-        import random
-
         from ttr.agent.blitz.opener_routes import load_chained_route_libraries
         from ttr.agent.blitz.recovery import RecoveryConfig
 
@@ -418,8 +485,6 @@ class ChainCompletesThroughTheRuntimeTest(unittest.TestCase):
             pc_candidate_limit=1, pc_max_states=1,
             opener_route_library=setup, completion_route_library=completion,
         )
-        cls.orders = ["".join(p) for p in itertools.permutations("IJLOSTZ")]
-        cls.rng = random.Random(20260829)
 
     def _drive(self, queue, limit=20):
         from ttr.agent.blitz.recovery import _CommitmentState, _default_pc_hook
@@ -428,45 +493,42 @@ class ChainCompletesThroughTheRuntimeTest(unittest.TestCase):
         board = Board(list(queue))
         state = _CommitmentState()
         clears = []
+        sources = []
         for _ in range(limit):
             decision = _default_pc_hook(board, self.config, state)
             if decision is None:
                 break
+            sources.append(decision.source)
             board = decision.lock.board
             if board.lock_metadata and board.lock_metadata[-1].all_clear:
                 clears.append(len(board.lock_history))
-        return clears, state, board
+        return clears, sources, state
 
-    def test_some_bag_completes_two_perfect_clears(self) -> None:
-        from ttr.agent.input_planner import clear_legal_locks_cache
+    def test_every_named_bag_completes_two_perfect_clears(self) -> None:
+        for queue in self.BAGS:
+            with self.subTest(queue=queue):
+                clears, _sources, _state = self._drive(queue)
+                # At the tenth and twentieth placements exactly, which is what
+                # says both are four-line PCs and not incidental all-clears.
+                self.assertEqual(clears, [10, 20])
 
-        for _ in range(40):
-            queue = "".join(self.rng.choice(self.orders) for _ in range(4))
-            clears, state, _board = self._drive(queue)
-            clear_legal_locks_cache()
-            if len(clears) >= 2:
-                # Ten placements each, which is what says the second one is a
-                # four-line PC and not an incidental all-clear.
-                self.assertEqual(clears[:2], [10, 20], queue)
-                self.assertEqual(state.funnel.route_bail, 0, queue)
-                self.assertEqual(state.funnel.route_miss_defective, 0, queue)
-                return
-        self.fail("no bag in forty completed a second PC")
+    def test_all_twenty_placements_come_from_libraries(self) -> None:
+        for queue in self.BAGS:
+            with self.subTest(queue=queue):
+                _clears, sources, state = self._drive(queue)
+                self.assertEqual(sources, ["pc-route"] * 20)
+                self.assertEqual(state.funnel.route_pieces, 20)
 
-    def test_the_second_clear_is_three_committed_routes(self) -> None:
-        from ttr.agent.input_planner import clear_legal_locks_cache
-
-        for _ in range(40):
-            queue = "".join(self.rng.choice(self.orders) for _ in range(4))
-            clears, state, _board = self._drive(queue)
-            clear_legal_locks_cache()
-            if len(clears) >= 2:
-                # Opener setup + opener completion + bridge + chain setup +
-                # chain completion. Five commits, ten pieces each half.
-                self.assertEqual(state.funnel.route_commit, 5, queue)
-                self.assertEqual(state.funnel.route_pieces, 20, queue)
-                return
-        self.fail("no bag in forty completed a second PC")
+    def test_it_is_five_committed_routes_with_no_bails(self) -> None:
+        # Opener setup, opener completion, bridge, chain setup, chain
+        # completion. Five commits and no bail is what says the runtime handed
+        # off cleanly rather than stumbling into an all-clear.
+        for queue in self.BAGS:
+            with self.subTest(queue=queue):
+                _clears, _sources, state = self._drive(queue)
+                self.assertEqual(state.funnel.route_commit, 5)
+                self.assertEqual(state.funnel.route_bail, 0)
+                self.assertEqual(state.funnel.route_miss_defective, 0)
 
 
 class HoldPreferenceTest(unittest.TestCase):

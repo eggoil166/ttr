@@ -572,32 +572,81 @@ def setup_family(route: PcRoute) -> tuple[int, str]:
     return int(parts_[3]), parts_[4][0]
 
 
+def setup_leftover(route: PcRoute) -> str | None:
+    """The piece a setup route leaves in hold, from its key and its targets.
+
+    Read back rather than replayed: the four pieces it had are in its name and
+    the three it placed are in its targets, so the difference is arithmetic.
+    Counted as a multiset, because the chain's pieces come from two bags and a
+    letter can appear twice.
+    """
+    fields = route.name.split("-")
+    available = Counter(fields[4][:4])
+    placed = Counter(target.piece for target in route.targets)
+    left = list((available - placed).elements())
+    return left[0] if len(left) == 1 else None
+
+
 def value_order_bridges(
-    bridges: Sequence[PcRoute], setups: Sequence[PcRoute]
+    bridges: Sequence[PcRoute], finishes: Sequence[PcRoute]
 ) -> tuple[tuple[PcRoute, ...], dict]:
-    """Sort each bridge key's candidates by what the setup stage does with them.
+    """Sort each bridge key's candidates by the CONVERSION behind them.
 
     Every bridge under one key leaves a different half and a different piece in
     hold, and the runtime commits the first that resolves. The choice is made
-    at the bag-phase-5 empty board, before bag 3 is visible, so it cannot be
-    made on the board -- it has to be made here, from measurement.
+    at the landing, before bag 3 is visible, so it cannot be made on the board
+    -- it has to be made here, from measurement.
 
-    The measurement is the setup sweep's own output: how many bag-3 heads
-    convert for each ``(half, piece left in hold)``. Getting this backwards
-    costs conversion on every contested key and NOTHING IN THE FUNNEL SAYS SO,
-    because both bridges commit and both run three targets; only the handoff
-    differs. That is exactly the failure mode ``ValueOrderedLibraryTest`` guards
-    against for the opener's combination order.
+    The measurement is the two stages behind it, multiplied. Counting setups
+    alone is not enough and the difference is large: what a setup leaves in
+    hold decides the completion, and the completion library answers 80.5% of
+    bag-3 tails for a held ``I`` against 7.9% for a held ``T``. A family with
+    many setups that all leave a ``T`` converts worse than one with half as
+    many that leave an ``I``, and counting cannot see it.
+
+    So each setup is weighted by the fraction of the twenty-four bag-3 tails
+    its own leftover has a keyed completion for, and the weights are summed per
+    ``(half, piece left in hold)``. Getting the order wrong costs conversion on
+    every contested key and NOTHING IN THE FUNNEL SAYS SO: both bridges commit,
+    both run three targets, and only the handoff differs. Exactly the failure
+    mode ``ValueOrderedLibraryTest`` guards against for the opener.
     """
-    converts: Counter = Counter()
-    for route in setups:
-        converts[setup_family(route)] += 1
+    completion_keys = {
+        (route.start_mask, route.start_observation.hold,
+         route.start_observation.current,
+         route.start_observation.preview[:_COMPLETION_PREVIEW_DEPTH])
+        for route in finishes
+        if route.name.startswith("chain-completion-")
+    }
+    whole = {}
+    for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I):
+        residue = region_cells(pattern)
+        for half in parts(residue):
+            whole[cells_to_mask(half)] = cells_to_mask(residue)
+
+    value: Counter = Counter()
+    for route in finishes:
+        if not route.name.startswith("chain-setup-"):
+            continue
+        held = setup_leftover(route)
+        if held is None:
+            continue
+        fields = route.name.split("-")
+        mask = int(fields[3])
+        head = fields[4][1:4]
+        tails = [piece for piece in _PIECES if piece not in head]
+        answered = sum(
+            (whole[mask], held, order[0], order[1:_COMPLETION_PREVIEW_DEPTH + 1])
+            in completion_keys
+            for order in itertools.permutations(tails)
+        )
+        value[(mask, held)] += answered
     ordered = sorted(
-        bridges, key=lambda route: (-converts[bridge_family(route)], route.name)
+        bridges, key=lambda route: (-value[bridge_family(route)], route.name)
     )
     report = {
         f"{mask}:{left}": count
-        for (mask, left), count in sorted(converts.items(), key=lambda kv: -kv[1])
+        for (mask, left), count in sorted(value.items(), key=lambda kv: -kv[1])
     }
     return tuple(ordered), report
 
@@ -652,10 +701,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             shape_setups, setup_coverage = sweep_setups(
                 shape, residue, reached, args.bag_limit, boundary_one
             )
-            shape_bridges, bridge_order = value_order_bridges(
-                shape_bridges, shape_setups
-            )
-            bridge_coverage["value_order"] = bridge_order
             bridges.extend(shape_bridges)
             # Setups before completions: a setup is consulted at the first
             # boundary and a completion at the second, so they never contend,
@@ -668,6 +713,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "setup": setup_coverage,
             }
         coverage["stages"][f"completion@{landing}"] = completion_coverage
+    bridges = list(bridges)
+    # Value order is applied ONCE, across every shape and phase, because a
+    # lookup does not know about shapes: the empty board at bag phase 5 returns
+    # every bridge under its key, whichever residue they build towards, and
+    # _commit_library_route takes the first that resolves. Ordering each shape
+    # separately and concatenating leaves the file non-increasing within a
+    # shape and arbitrary across them, which is the same bug as not ordering at
+    # all for any key two shapes both cover.
+    bridges, bridge_order = value_order_bridges(bridges, finishes)
+    coverage["value_order"] = bridge_order
     coverage["bridge_routes"] = len(bridges)
     coverage["finish_routes"] = len(finishes)
     coverage["seconds"] = round(time.time() - started, 1)

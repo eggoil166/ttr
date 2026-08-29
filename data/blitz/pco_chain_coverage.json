@@ -1,0 +1,123 @@
+{
+  "bag_limit": null,
+  "bridge_routes": 1568,
+  "finish_routes": 7806,
+  "landing_phases": [
+    5
+  ],
+  "schema": "ttr.blitz.pc_chain_coverage.v1",
+  "seconds": 15163.5,
+  "stages": {
+    "completion@5": {
+      "distinct_keys": 3364,
+      "hold_free_rekeys_refused": 0,
+      "routes": 6238,
+      "routes_by_hold": {
+        "I": 1800,
+        "J": 479,
+        "L": 479,
+        "O": 1074,
+        "S": 966,
+        "T": 479,
+        "Z": 961
+      },
+      "seconds": 3268.8,
+      "source_routes": 20184
+    },
+    "mirrored@5": {
+      "boundaries": [
+        1,
+        4
+      ],
+      "bridge": {
+        "halves": {
+          "7523539975": 23,
+          "963080225536": 9
+        },
+        "keys_solved": 720,
+        "keys_tested": 1470,
+        "routes": 784,
+        "seconds": 2696.6
+      },
+      "residue_mask": 970603765511,
+      "setup": {
+        "keys_tested": 2940,
+        "left_in_hold": {
+          "I": 150,
+          "J": 106,
+          "L": 64,
+          "O": 105,
+          "S": 117,
+          "T": 102,
+          "Z": 140
+        },
+        "rate": 0.26666666666666666,
+        "routes": 784,
+        "seconds": 3270.3
+      }
+    },
+    "standard@5": {
+      "boundaries": [
+        1,
+        4
+      ],
+      "bridge": {
+        "halves": {
+          "7531928579": 9,
+          "963013116800": 23
+        },
+        "keys_solved": 720,
+        "keys_tested": 1470,
+        "routes": 784,
+        "seconds": 2684.9
+      },
+      "residue_mask": 970545045379,
+      "setup": {
+        "keys_tested": 2940,
+        "left_in_hold": {
+          "I": 150,
+          "J": 88,
+          "L": 82,
+          "O": 105,
+          "S": 132,
+          "T": 102,
+          "Z": 125
+        },
+        "rate": 0.26666666666666666,
+        "routes": 784,
+        "seconds": 3242.2
+      }
+    }
+  },
+  "value_order": {
+    "7523539975:I": 1311,
+    "7523539975:J": 126,
+    "7523539975:L": 59,
+    "7523539975:O": 625,
+    "7523539975:S": 565,
+    "7523539975:T": 14,
+    "7523539975:Z": 192,
+    "7531928579:I": 1588,
+    "7531928579:J": 176,
+    "7531928579:L": 62,
+    "7531928579:O": 416,
+    "7531928579:S": 500,
+    "7531928579:T": 179,
+    "7531928579:Z": 1486,
+    "963013116800:I": 1311,
+    "963013116800:J": 59,
+    "963013116800:L": 126,
+    "963013116800:O": 625,
+    "963013116800:S": 204,
+    "963013116800:T": 14,
+    "963013116800:Z": 565,
+    "963080225536:I": 1588,
+    "963080225536:J": 149,
+    "963080225536:L": 101,
+    "963080225536:O": 416,
+    "963080225536:S": 1334,
+    "963080225536:T": 179,
+    "963080225536:Z": 514
+  },
+  "value_order_note": "bag-3 tails a (half mask, piece left in hold) family converts, summed over its setups; the bridge library is written in this order because one lookup returns every shape's bridges under a key and the runtime takes the first that resolves"
+}
