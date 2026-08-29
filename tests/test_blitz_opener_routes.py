@@ -2253,12 +2253,22 @@ class GeneratedLibraryTest(unittest.TestCase):
         it.
         """
         library = PcTransitionLibrary(self.completions)
+        # A bag-2 ordering EVERY combination completes, so an absent candidate
+        # means the keys separated rather than that a route was never built.
+        # Without this the O combinations, which convert 46.190%, make the
+        # collision look absent when it is only uncovered.
+        by_bag: dict[str, set[str]] = {}
+        for route in self.completions:
+            combination, bag2 = _route_pattern_and_bag(route)
+            by_bag.setdefault(bag2, set()).add(combination)
+        every = {name for name, _held in _COMBINATIONS}
+        shared_bag = next(bag for bag, names in by_bag.items() if names == every)
+
         seen = {}
         for name, held in _COMBINATIONS:
-            bag2 = next(
-                b for c, b in map(_route_pattern_and_bag, self.completions) if c == name
+            start = completion_start_board(
+                self.residues[name], shared_bag, held=held
             )
-            start = completion_start_board(self.residues[name], bag2, held=held)
             candidates = library.routes_for_observation(_route_observation(start))
             seen[name] = {_route_pattern_and_bag(c)[0] for c in candidates}
 
@@ -2270,8 +2280,10 @@ class GeneratedLibraryTest(unittest.TestCase):
         # Different withheld pieces -> does not.
         self.assertNotIn("mirroredS", seen["standardZ"])
         self.assertNotIn("standardZ", seen["mirroredS"])
-        # And the rule is exactly "same withheld piece", not something weaker:
-        # every same-hold sibling must be present in every case.
+        # And the rule is exactly "same withheld piece", not something weaker.
+        # Every same-hold sibling is present -- which is meaningful only because
+        # shared_bag is one every combination completes, so no sibling is
+        # missing merely for want of a route.
         for name, held in _COMBINATIONS:
             siblings = {
                 other for other, other_held in _COMBINATIONS if other_held == held
@@ -2346,10 +2358,22 @@ class GeneratedLibraryTest(unittest.TestCase):
                         f"pco-completion-{pattern_name}-{bag2}",
                         [r.name for r in candidates],
                     )
+                    # Every combination that shares this one's withheld
+                    # piece AND has a route for this bag-2 ordering keys here,
+                    # because only the board tells them apart and the key never
+                    # reads the board. The coverage condition is not pedantry:
+                    # the O combinations convert 46.190%, so a sibling with no
+                    # route for this bag has nothing to key and its absence is
+                    # coverage, not a lookup failure.
+                    have_a_route = {
+                        _route_pattern_and_bag(r)[0]
+                        for r in self.completions
+                        if _route_pattern_and_bag(r)[1] == bag2
+                    }
                     sharing = {
                         name
                         for name, held in _COMBINATIONS
-                        if held == _HELD[pattern_name]
+                        if held == _HELD[pattern_name] and name in have_a_route
                     }
                     keyed_here = {_route_pattern_and_bag(c)[0] for c in candidates}
                     self.assertLessEqual(sharing, keyed_here)
