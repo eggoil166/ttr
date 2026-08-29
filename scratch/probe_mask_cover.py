@@ -13,6 +13,7 @@ with as few masks as possible.
     py -3 scratch/probe_mask_cover.py [landings] [seed]
 """
 import collections
+import functools
 import itertools
 import random
 import sys
@@ -43,6 +44,12 @@ from ttr.board import Board
 
 PIECES = "IJLOSTZ"
 REGION = 4
+
+
+# Memoised: the same twelve-cell complement is reached by many (mask, hold)
+# states and by many landings, and enumerating its tilings is the probe's inner
+# loop.
+_tilings = functools.lru_cache(maxsize=None)(multiset_tilings)
 
 
 def opener_landing(rng, setups, completions):
@@ -129,8 +136,11 @@ def main():
                 )
                 if len(rest) != 12:
                     continue
+                tilings = _tilings(rest, _STAGE_LOCKS)
+                if not tilings:
+                    continue
                 found = build_stage_route(
-                    bridged, rest, multiset_tilings(rest, _STAGE_LOCKS),
+                    bridged, rest, tilings,
                     filled=cells - rest, name="setup",
                     require_hold=_HOLD_PREFERENCE, locks=_STAGE_LOCKS,
                 )
