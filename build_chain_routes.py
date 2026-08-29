@@ -86,8 +86,14 @@ _STAGE_PREVIEW_DEPTH = 2
 _COMPLETION_PREVIEW_DEPTH = 3
 # The holds the opener's completion library is keyed to, in descending stage-2
 # value order. A setup chooses which of its four pieces to leave behind, so it
-# can aim at these -- and aiming at the I is worth 85.4% against 68.7%.
-_COMPLETION_HOLDS = ("I", "Z", "S")
+# can aim at these -- and aiming at the I is worth 85.4%, the chiral pieces
+# 68.7%, the O 46.2%.
+#
+# Four of the seven, not three: the O combinations landed in the opener and
+# brought their own completion library with them. Counted from the artefact
+# rather than taken from the combination list, because the two can drift and
+# only the artefact decides what a chain setup can hand off to.
+_COMPLETION_HOLDS = ("I", "Z", "S", "O")
 # cached_legal_locks retains a LegalLock list -- and a whole Board per lock
 # -- for every state it is asked about, and a soft-drop sweep asks about
 # tens of thousands. Left alone it passes 2 GB inside one sweep. The cache
@@ -207,12 +213,22 @@ def build_stage_route(
     wrong one strands the route as surely as a stranded residue did.
     """
     observation = _route_observation(board)
+    ranks = {piece: index for index, piece in enumerate(require_hold or ())}
+    best_rank = len(ranks) if ranks else 0
 
-    def walk(state: Board, covered: frozenset, live, wanted: str | None):
+    def walk(state: Board, covered: frozenset, live):
+        """Return ``(rank, targets, hold)`` for the best leaf under this node.
+
+        One traversal, not one per wanted hold. The preference is over the
+        piece left behind -- the next stage's hold, and the completion library
+        is keyed to three of the seven letters, so leaving the wrong one
+        strands the route as surely as a stranded residue did -- and searching
+        three times for it cost three times the sweep. Rank 0 is returned the
+        moment it is found, so the common case still stops at the first hit.
+        """
         if covered == target:
-            if wanted is not None and state.hold != wanted:
-                return None
-            return (), state.hold
+            rank = ranks.get(state.hold, best_rank) if ranks else 0
+            return (rank, (), state.hold) if rank < best_rank or not ranks else None
         ranked = []
         for order, lock in enumerate(
             cached_legal_locks(state, allow_hold=True, include_soft_drop=True)
@@ -233,32 +249,35 @@ def build_stage_route(
                 continue
             ranked.append((live.index(narrowed[0]), order, lock, cells, narrowed))
         ranked.sort(key=lambda item: item[:2])
+        best = None
         for _rank, _order, lock, cells, narrowed in ranked:
-            tail = walk(lock.board, covered | cells, narrowed, wanted)
-            if tail is not None:
-                targets, left = tail
-                return (target_from_lock(lock),) + targets, left
-        return None
+            found = walk(lock.board, covered | cells, narrowed)
+            if found is None:
+                continue
+            rank, targets, left = found
+            candidate = (rank, (target_from_lock(lock),) + targets, left)
+            if best is None or rank < best[0]:
+                best = candidate
+            if rank == 0:
+                return best
+        return best
 
-    wanted_order = list(require_hold) if require_hold else [None]
-    for wanted in wanted_order:
-        found = walk(board, filled & target, tuple(tilings), wanted)
-        if found is None:
-            continue
-        targets, left = found
-        if len(targets) != _STAGE_LOCKS:
-            raise RouteValidationError(f"{name}: {len(targets)} locks, expected 3")
-        return (
-            PcRoute(
-                name=name,
-                targets=targets,
-                start_observation=observation,
-                start_mask=route_board_mask(board),
-                preview_depth=_STAGE_PREVIEW_DEPTH,
-            ),
-            left,
-        )
-    return None
+    found = walk(board, filled & target, tuple(tilings))
+    if found is None:
+        return None
+    _rank, targets, left = found
+    if len(targets) != _STAGE_LOCKS:
+        raise RouteValidationError(f"{name}: {len(targets)} locks, expected 3")
+    return (
+        PcRoute(
+            name=name,
+            targets=targets,
+            start_observation=observation,
+            start_mask=route_board_mask(board),
+            preview_depth=_STAGE_PREVIEW_DEPTH,
+        ),
+        left,
+    )
 
 
 def _stage_board(current, hold, preview, phase, mask):
@@ -269,17 +288,26 @@ def _stage_board(current, hold, preview, phase, mask):
     )
 
 
-def _validate_stage(route: PcRoute, board: Board, expect_mask: int) -> None:
-    """Replay the route, and prove the preview depth it declared is honest.
+def _validate_stage(
+    route: PcRoute, board: Board, expect_mask: int, *, deep: bool = True
+) -> None:
+    """Replay the route, and spot-check that its declared preview depth is honest.
 
-    The declared depth is a claim that the route never reads past that slot,
-    and the library takes it literally: the route is returned for every board
-    sharing the prefix. So it is checked the only way it can be -- by replaying
-    against boards whose unread slots differ.
+    The replay is per route and not negotiable: a route that does not leave the
+    residue it claims is a generator bug.
+
+    The depth claim is structural rather than empirical -- three targets advance
+    the queue three times, so the stage can only ever read the current piece and
+    two preview slots, whatever it does with hold -- and
+    ``ChainPreviewDepthTest`` pins that argument. ``deep`` re-checks it against
+    real boards whose unread slots differ, which is worth doing on a sample and
+    not worth doing three thousand times.
     """
     landed = replay_route(board, route)
     if landed is None or route_board_mask(landed) != expect_mask:
         raise RouteValidationError(f"{route.name} does not leave its residue")
+    if not deep:
+        return
     observation = route.start_observation
     head = "".join(observation.preview[:_STAGE_PREVIEW_DEPTH])
     for tail in ("ZTSOLJI", "OOOOOOO"):
@@ -311,6 +339,11 @@ def sweep_bridges(shape: str, residue: frozenset, limit: int | None) -> tuple:
     """
     halves = parts(residue)
     tilings = {half: multiset_tilings(half, _STAGE_LOCKS) for half in halves}
+    # Both halves are tried and both are emitted when both work. Which one
+    # the runtime commits is decided later, by measured conversion, in
+    # value_order_bridges -- the same discipline the opener's combination
+    # order keeps, and for the same reason: the choice is made at the empty
+    # board before bag 3 is visible, so it cannot be made on the board.
     ordered = sorted(halves, key=lambda half: -len(tilings[half]))
     routes = []
     reached: Counter = Counter()
@@ -332,7 +365,15 @@ def sweep_bridges(shape: str, residue: frozenset, limit: int | None) -> tuple:
             if found is None:
                 continue
             route, left = found
-            _validate_stage(route, board, cells_to_mask(half))
+            # The piece left behind goes in the name: it is what the setup
+            # stage will be holding, and value_order_bridges needs to read it
+            # back without replaying the route.
+            route = PcRoute(
+                f"{route.name}-{left}", route.targets,
+                route.start_observation, route.start_mask, route.preview_depth,
+            )
+            _validate_stage(route, board, cells_to_mask(half),
+                            deep=index % 10 == 0)
             routes.append(route)
             reached[(cells_to_mask(half), left)] += 1
     coverage = {
@@ -384,7 +425,8 @@ def sweep_setups(
         if found is None:
             continue
         route, left = found
-        _validate_stage(route, board, cells_to_mask(residue))
+        _validate_stage(route, board, cells_to_mask(residue),
+                        deep=index % 10 == 0)
         routes.append(route)
         solved[left] += 1
     coverage = {
@@ -397,6 +439,30 @@ def sweep_setups(
     return tuple(routes), coverage
 
 
+def _emit_completion(route, observation, head, held, probes):
+    """One chain completion route, replay-validated at bag phase 4."""
+    chain = PcRoute(
+        name=f"chain-completion-{route.start_mask}-{held}"
+             f"-{observation.current}{''.join(head)}",
+        targets=route.targets,
+        start_observation=PcRouteObservation(
+            current=observation.current,
+            hold=held,
+            preview=observation.preview,
+            next_queue_bag_index=_BOUNDARY_TWO_PHASE,
+        ),
+        start_mask=route.start_mask,
+        preview_depth=_COMPLETION_PREVIEW_DEPTH,
+    )
+    for tail in probes:
+        probe = _stage_board(observation.current, held, "".join(head) + tail,
+                             _BOUNDARY_TWO_PHASE, route.start_mask)
+        landed = replay_route(probe, chain)
+        if landed is None or not board_is_empty(landed):
+            return None
+    return chain
+
+
 def derive_completions() -> tuple:
     """The opener's completion library, re-keyed at the chain's boundary.
 
@@ -405,12 +471,25 @@ def derive_completions() -> tuple:
     bag phase, which only ever entered through the solver's belief about unseen
     pieces, and at four locks from five seen ones there are none. Verified
     rather than assumed: every emitted route is replayed on a phase-4 board and
-    has to reach empty, and the two preview slots it does not read are
-    randomised to prove it does not read them.
+    has to reach empty, on a board whose unread preview slots are not the ones
+    it was solved against, which checks the declared depth in the same pass.
+
+    Two extensions of the source library, both free:
+
+    * The opener withholds four of the seven letters across its combinations
+      (I, Z, S, O), so a chain setup aiming at any of those hands off to a
+      keyed completion.
+    * A completion that never swaps is a completion for ANY hold -- it places
+      four queue pieces and never looks at the buffer. That is the only
+      coverage the chain gets for J, L and T, and it is 479 of the 3364
+      distinct completions. Emitted for every hold and replay-checked at each,
+      rather than assumed from the ``used_hold`` flags.
     """
     source = load_pc_routes_json(COMPLETION_PATH)
-    routes = []
+    routes: list[PcRoute] = []
     seen = set()
+    rejected = 0
+    holds_covered: Counter = Counter()
     clear_legal_locks_cache()
     started = time.time()
     for index, route in enumerate(source):
@@ -424,39 +503,77 @@ def derive_completions() -> tuple:
         if key in seen:
             continue
         seen.add(key)
-        chain = PcRoute(
-            name=f"chain-completion-{route.start_mask}-{observation.hold}"
-                 f"-{observation.current}{''.join(head)}",
-            targets=route.targets,
-            start_observation=PcRouteObservation(
-                current=observation.current,
-                hold=observation.hold,
-                preview=observation.preview,
-                next_queue_bag_index=_BOUNDARY_TWO_PHASE,
-            ),
-            start_mask=route.start_mask,
-            preview_depth=_COMPLETION_PREVIEW_DEPTH,
-        )
+        hold_free = not any(target.used_hold for target in route.targets)
         # One probe per route is both the replay validation and the depth
-        # check, because the probe board's unread slots are not the ones the
-        # route was solved against. A second, differently ordered probe every
-        # twentieth route guards against the first tail being lucky, without
-        # paying for it 5040 times.
-        tails = ("ZTSOLJI",) if index % 20 else ("ZTSOLJI", "OOOOOOO")
-        for tail in tails:
-            probe = _stage_board(observation.current, observation.hold,
-                                 "".join(head) + tail, _BOUNDARY_TWO_PHASE,
-                                 route.start_mask)
-            landed = replay_route(probe, chain)
-            if landed is None or not board_is_empty(landed):
-                raise RouteValidationError(f"{chain.name} does not clear at phase 4")
-        routes.append(chain)
+        # check: the probe board's unread slots are not the ones the route was
+        # solved against. A second, differently ordered probe every twentieth
+        # route guards against the first tail being lucky without paying for it
+        # three thousand times.
+        probes = ("ZTSOLJI",) if index % 20 else ("ZTSOLJI", "OOOOOOO")
+        for held in (_PIECES if hold_free else (observation.hold,)):
+            chain = _emit_completion(route, observation, head, held, probes)
+            if chain is None:
+                # Only reachable for a re-keyed hold: the route's own hold is
+                # the board it was generated against and must clear.
+                if held == observation.hold:
+                    raise RouteValidationError(
+                        f"{route.name} does not clear at bag phase 4"
+                    )
+                rejected += 1
+                continue
+            routes.append(chain)
+            holds_covered[held] += 1
     coverage = {
         "source_routes": len(source),
+        "distinct_keys": len(seen),
         "routes": len(routes),
+        "hold_free_rekeys_refused": rejected,
+        "routes_by_hold": dict(sorted(holds_covered.items())),
         "seconds": round(time.time() - started, 1),
     }
     return tuple(routes), coverage
+
+
+def bridge_family(route: PcRoute) -> tuple[int, str]:
+    """``(half mask, piece left in hold)`` from a bridge route's name."""
+    parts_ = route.name.split("-")
+    return int(parts_[4]), parts_[5]
+
+
+def setup_family(route: PcRoute) -> tuple[int, str]:
+    """``(half mask the bridge left, piece it left in hold)`` from a setup name."""
+    parts_ = route.name.split("-")
+    return int(parts_[3]), parts_[4][0]
+
+
+def value_order_bridges(
+    bridges: Sequence[PcRoute], setups: Sequence[PcRoute]
+) -> tuple[tuple[PcRoute, ...], dict]:
+    """Sort each bridge key's candidates by what the setup stage does with them.
+
+    Every bridge under one key leaves a different half and a different piece in
+    hold, and the runtime commits the first that resolves. The choice is made
+    at the bag-phase-5 empty board, before bag 3 is visible, so it cannot be
+    made on the board -- it has to be made here, from measurement.
+
+    The measurement is the setup sweep's own output: how many bag-3 heads
+    convert for each ``(half, piece left in hold)``. Getting this backwards
+    costs conversion on every contested key and NOTHING IN THE FUNNEL SAYS SO,
+    because both bridges commit and both run three targets; only the handoff
+    differs. That is exactly the failure mode ``ValueOrderedLibraryTest`` guards
+    against for the opener's combination order.
+    """
+    converts: Counter = Counter()
+    for route in setups:
+        converts[setup_family(route)] += 1
+    ordered = sorted(
+        bridges, key=lambda route: (-converts[bridge_family(route)], route.name)
+    )
+    report = {
+        f"{mask}:{left}": count
+        for (mask, left), count in sorted(converts.items(), key=lambda kv: -kv[1])
+    }
+    return tuple(ordered), report
 
 
 def _paths(smoke: bool) -> tuple[Path, Path, Path]:
@@ -492,6 +609,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         shape_setups, setup_coverage = sweep_setups(
             shape, residue, reached, args.bag_limit
         )
+        shape_bridges, bridge_order = value_order_bridges(shape_bridges, shape_setups)
+        bridge_coverage["value_order"] = bridge_order
         bridges.extend(shape_bridges)
         setups.extend(shape_setups)
         coverage["stages"][shape] = {
