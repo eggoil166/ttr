@@ -130,7 +130,7 @@ generator spot-checks it anyway, against boards whose unread slots differ.
 | condition | result |
 |---|---|
 | `opener_pc_rate` exactly `0.6199461451247166` | **yes**, recomputed from the libraries |
-| default path inert | structural: every new branch is behind `is not None`; `routes_for_board` filters nothing when no route carries a mask |
+| default path inert | **fingerprinted**: `probe_default_regression.py` at HEAD vs the same run with `patterns.py` and `recovery.py` reverted to `b3ec8f5` is identical on all three baseline seeds, field for field — score, level, pieces, frames, PC count, streak, per-source lock histogram |
 | value-ordering tests | pass (1904 contested orderings; reversed library still flips) |
 | cross-hold aliasing check | passes |
 | full suite | **426 tests, 1 failure + 1 error, both pre-existing** and identical to the baseline run |
