@@ -1,0 +1,24 @@
+stage 1 12908 routes, stage 2 27990
+  20/300: {0: 7, 1: 13}
+  40/300: {0: 16, 1: 24}
+  60/300: {0: 21, 1: 39}
+  80/300: {0: 26, 1: 54}
+  100/300: {0: 35, 1: 65}
+  120/300: {0: 44, 1: 76}
+  140/300: {0: 50, 1: 90}
+  160/300: {0: 55, 1: 105}
+  180/300: {0: 61, 1: 119}
+  200/300: {0: 70, 1: 129, 2: 1}
+  220/300: {0: 76, 1: 143, 2: 1}
+  240/300: {0: 81, 1: 156, 2: 3}
+  260/300: {0: 87, 1: 170, 2: 3}
+  280/300: {0: 93, 1: 182, 2: 5}
+  300/300: {0: 99, 1: 196, 2: 5}
+
+seeds 300
+  >=1 PC: 201/300 = 0.6700
+  >=2 PC: 5/300 = 0.0167
+  chain rate given an opener PC: 0.0249
+  distribution: {0: 99, 1: 196, 2: 5}
+  commits: 38 no opener setup, 61 no opener completion, 127 no bridge, 62 no chain setup, 7 no chain completion, 5 full chain
+  funnel: {'gate_height_covered': 18, 'gate_parity': 18, 'gate_piececount': 18, 'route_commit': 554, 'route_complete': 206, 'route_miss_completion': 128, 'route_miss_setup': 170, 'route_miss_unresolvable': 2, 'route_pieces': 2654, 'screen_attempt': 18}

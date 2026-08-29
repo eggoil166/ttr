@@ -230,3 +230,74 @@ keyed-hold solutions still found and still keyed.
 
 That is the difference between "prefer an `I`" and "refuse a `J`", and it more
 than doubled the setup stage.
+
+### What it measures
+
+The libraries, from one run (`--landing-phases 5`, 4h13m):
+
+| library | routes | keys covered | size |
+|---|---|---|---|
+| bridge | 1568 | 720/1470 per shape (**49.0%**) | 0.7 MB |
+| setup | 1568 | 784/2940 per shape (**26.7%**) | — |
+| completion | 6238 | re-keyed, no solver | 4.4 MB |
+
+Mirror symmetry is exact — identical counts and mirrored value tables per shape
+— which is the internal check that the two sweeps agree.
+
+**Measured chain rate, 300 uniformly drawn bags, live solver turned off so
+every placement comes from a library:**
+
+    >=1 PC: 201/300 = 0.6700          (the opener, matching 0.61995)
+    >=2 PC:   5/300 = 0.0167
+    chain rate given an opener PC:  0.0249
+
+    commits: 38 no opener setup, 61 no opener completion,
+             127 no bridge, 62 no chain setup, 7 no chain completion,
+               5 full chain
+
+**That is at the bottom of the 2–9%-of-games range projected in the previous
+handoff, and it should be read as 1.7%, not as "about 2–9%".** The stage
+conversions behind it, from the same run:
+
+| step | conversion |
+|---|---|
+| landing → bridge | 74/201 = **37%** |
+| bridge → chain setup | 12/74 = **16%** |
+| setup → chain completion | 5/12 = **42%** |
+
+The third agrees with an exact count over the libraries — 14484 of 37632
+(setup, bag-3 tail) pairs, **38.5%** — which is hold-dependent to an extreme
+degree: `I` 80.5%, `S`/`Z`/`O` ~43%, `J`/`L`/`T` ~10%.
+
+### Where it goes, and what I would try next
+
+The opener builds this residue from **one seven-piece bag** and converts 85%.
+The chain builds the same residue from **two four-piece pools** and converts
+0.37 × 0.16 ≈ 6%. That is the whole story: the split, not the residue's
+difficulty, is what costs the rate.
+
+**A thing I tried that did not work, so the next agent need not.** The bridge
+library's value order was originally by setup count. Reordering it by measured
+*conversion* — which is the correct objective, and which moved all 1568 bridges
+— changed the rate from 6/300 to 5/300, i.e. not at all. The ordering is
+principled and worth keeping, but **it is not where this rate is decided**; the
+bridge and setup coverages are.
+
+The lever that is left is the residue. The PCO residue's halves are a
+nine-tiling staircase (every one of whose tilings contains a `T`, so the stage
+filling it needs one) and a twenty-three-tiling rectangle. A residue chosen
+*for the chain* — both halves rich, neither carrying a parity constraint —
+should do markedly better on both the bridge and the setup. The cost is that
+its completion stops being free: ~11,760 four-lock solves at ~2.6 s, call it
+eight hours, against the zero this one paid. `screen_tilings.py` from the
+previous branch already ranks 1008 candidate residues; the missing piece is
+ranking them by *half* quality rather than by whole-complement tilings.
+
+### And a third PC
+
+The chain lands at **bag phase 1** — ten placements advance the phase by three
+— so `--landing-phases 1` is a third PC, `4` a fourth, and the orbit
+`5 → 1 → 4 → 0 → 3 → 6 → 2 → 5` closes after seven. The generator takes the
+phase as a parameter for exactly this reason and each run is another four
+hours. At a 1.7% chain rate that is not yet worth running; at a better residue
+it would be.
