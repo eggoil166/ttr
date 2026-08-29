@@ -102,6 +102,15 @@ _COMPLETION_PREVIEW_DEPTH = 3
 # rather than taken from the combination list, because the two can drift and
 # only the artefact decides what a chain setup can hand off to.
 _COMPLETION_HOLDS = ("I", "Z", "S", "O")
+# What a setup aims to leave behind, best first. The four above are the letters
+# the opener withheld and so the ones its completion library is keyed to; the
+# rest follow rather than being refused, because a completion that never swaps
+# is a completion for ANY hold and 479 of the 3364 distinct ones qualify. A
+# hard filter here threw those away: it turned "prefer an I" into "refuse a J",
+# and the J had partial cover all along.
+_HOLD_PREFERENCE = _COMPLETION_HOLDS + tuple(
+    piece for piece in _PIECES if piece not in _COMPLETION_HOLDS
+)
 # cached_legal_locks retains a LegalLock list -- and a whole Board per lock
 # -- for every state it is asked about, and a soft-drop sweep asks about
 # tens of thousands. Left alone it passes 2 GB inside one sweep. The cache
@@ -435,7 +444,7 @@ def sweep_setups(
             board, rest, multiset_tilings(rest, _STAGE_LOCKS),
             filled=halves[mask],
             name=f"chain-setup-{shape}{boundary}-{mask}-{hold}{''.join(head)}",
-            require_hold=_COMPLETION_HOLDS,
+            require_hold=_HOLD_PREFERENCE,
         )
         if found is None:
             continue

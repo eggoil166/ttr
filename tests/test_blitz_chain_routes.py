@@ -467,3 +467,81 @@ class ChainCompletesThroughTheRuntimeTest(unittest.TestCase):
                 self.assertEqual(state.funnel.route_pieces, 20, queue)
                 return
         self.fail("no bag in forty completed a second PC")
+
+
+class HoldPreferenceTest(unittest.TestCase):
+    """A setup prefers a keyed hold; it does not refuse an unkeyed one.
+
+    The distinction is worth a test because getting it wrong is invisible: a
+    hard filter and a preference agree on every key where a keyed hold is
+    reachable, and differ only on the keys where one is not -- which the hard
+    filter silently drops rather than handing to the completions that never
+    swap.
+    """
+
+    def test_the_preference_starts_with_the_keyed_holds(self) -> None:
+        from build_chain_routes import _HOLD_PREFERENCE, _PIECES
+
+        self.assertEqual(
+            _HOLD_PREFERENCE[: len(_COMPLETION_HOLDS)], tuple(_COMPLETION_HOLDS)
+        )
+        self.assertEqual(sorted(_HOLD_PREFERENCE), sorted(_PIECES))
+
+    def test_it_finds_setups_a_hard_filter_refuses(self) -> None:
+        from build_chain_routes import _HOLD_PREFERENCE
+
+        rectangle = max(parts(_RESIDUE), key=lambda half: min(c for _r, c in half))
+        staircase = _RESIDUE - rectangle
+        tilings = multiset_tilings(rectangle, _STAGE_LOCKS)
+        boundary, _second = boundary_phases(_LANDING_PHASE)
+
+        found = {}
+        for label, preference in (
+            ("filter", _COMPLETION_HOLDS), ("preference", _HOLD_PREFERENCE)
+        ):
+            hits = 0
+            # Named keys, not a sweep. "IJL" held by a J is one the hard
+            # filter drops and the preference keeps -- it can only leave an L
+            # -- and "IJO" held by a J is one both find, leaving an I.
+            for hold, head in (("J", "IJL"), ("J", "IJO"), ("L", "ILO")):
+                board = _stage_board(
+                    head[0], hold, head[1:], boundary,
+                    cells_to_mask(staircase),
+                )
+                built = build_stage_route(
+                    board, rectangle, tilings, filled=staircase,
+                    name="probe", require_hold=preference,
+                )
+                hits += built is not None
+            found[label] = hits
+
+        self.assertGreater(found["preference"], found["filter"])
+
+    def test_the_preference_still_reaches_a_keyed_hold_when_one_exists(self) -> None:
+        # The half of the claim that could have regressed: preferring must not
+        # cost a keyed hold on a key that had one.
+        from build_chain_routes import _HOLD_PREFERENCE
+
+        rectangle = max(parts(_RESIDUE), key=lambda half: min(c for _r, c in half))
+        staircase = _RESIDUE - rectangle
+        tilings = multiset_tilings(rectangle, _STAGE_LOCKS)
+        boundary, _second = boundary_phases(_LANDING_PHASE)
+        checked = 0
+        for hold, head in (("J", "IJO"), ("J", "IJS"), ("L", "ILO")):
+            board = _stage_board(
+                head[0], hold, head[1:], boundary, cells_to_mask(staircase)
+            )
+            strict = build_stage_route(
+                board, rectangle, tilings, filled=staircase,
+                name="probe", require_hold=_COMPLETION_HOLDS,
+            )
+            if strict is None:
+                continue
+            loose = build_stage_route(
+                board, rectangle, tilings, filled=staircase,
+                name="probe", require_hold=_HOLD_PREFERENCE,
+            )
+            self.assertIsNotNone(loose)
+            self.assertIn(loose[1], _COMPLETION_HOLDS)
+            checked += 1
+        self.assertGreater(checked, 0, "no key had a keyed hold -- nothing tested")
