@@ -285,3 +285,174 @@ class ChainCompletionHoldsTest(unittest.TestCase):
         # invisible in the funnel and costs conversion.
         self.assertEqual(_COMPLETION_HOLDS[0], "I")
         self.assertEqual(_COMPLETION_HOLDS[-1], "O")
+
+
+class ChainLibraryTest(unittest.TestCase):
+    """Gates on the committed chain artefacts, not on a freshly built route."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from ttr.agent.blitz.opener_routes import (
+            OPENER_CHAIN_BRIDGE_ROUTE_PATH,
+            OPENER_CHAIN_FINISH_ROUTE_PATH,
+        )
+        from ttr.agent.blitz.patterns import load_pc_routes_json
+
+        cls.bridges = load_pc_routes_json(OPENER_CHAIN_BRIDGE_ROUTE_PATH)
+        finishes = load_pc_routes_json(OPENER_CHAIN_FINISH_ROUTE_PATH)
+        cls.setups = [r for r in finishes if r.name.startswith("chain-setup-")]
+        cls.completions = [
+            r for r in finishes if r.name.startswith("chain-completion-")
+        ]
+        cls.residue_masks = {
+            cells_to_mask(region_cells(pattern))
+            for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I)
+        }
+        cls.half_masks = {
+            cells_to_mask(half)
+            for pattern in (STANDARD_PCO_HOLD_I, MIRRORED_PCO_HOLD_I)
+            for half in parts(region_cells(pattern))
+        }
+
+    def test_the_libraries_are_not_empty(self) -> None:
+        self.assertTrue(self.bridges)
+        self.assertTrue(self.setups)
+        self.assertTrue(self.completions)
+
+    def test_no_chain_route_is_defective(self) -> None:
+        # The precondition on reading any funnel: _commit_library_route charges
+        # route_miss_defective for a route that is unkeyed or has no targets,
+        # and while that counter is nonzero every rate is unreliable.
+        for label, routes in (
+            ("bridge", self.bridges),
+            ("setup", self.setups),
+            ("completion", self.completions),
+        ):
+            for route in routes:
+                if route.start_observation is None or not route.targets:
+                    self.fail(f"{label} route {route.name!r} is defective")
+
+    def test_every_chain_route_carries_a_board_key(self) -> None:
+        for routes in (self.bridges, self.setups, self.completions):
+            for route in routes:
+                self.assertIsNotNone(route.start_mask, route.name)
+
+    def test_the_stages_key_where_the_structure_says_they_should(self) -> None:
+        for route in self.bridges:
+            self.assertEqual(
+                route.start_observation.next_queue_bag_index, _LANDING_PHASE
+            )
+            self.assertEqual(route.start_mask, 0, route.name)
+            self.assertEqual(len(route.targets), _STAGE_LOCKS, route.name)
+            self.assertEqual(route.preview_depth, _STAGE_PREVIEW_DEPTH)
+        for route in self.setups:
+            self.assertEqual(
+                route.start_observation.next_queue_bag_index, _BOUNDARY_ONE_PHASE
+            )
+            self.assertIn(route.start_mask, self.half_masks, route.name)
+            self.assertEqual(len(route.targets), _STAGE_LOCKS, route.name)
+            self.assertEqual(route.preview_depth, _STAGE_PREVIEW_DEPTH)
+        for route in self.completions:
+            self.assertEqual(
+                route.start_observation.next_queue_bag_index, _BOUNDARY_TWO_PHASE
+            )
+            self.assertIn(route.start_mask, self.residue_masks, route.name)
+            self.assertEqual(len(route.targets), 4, route.name)
+            self.assertEqual(route.preview_depth, _COMPLETION_PREVIEW_DEPTH)
+
+    def test_the_ten_placements_are_four_lines(self) -> None:
+        # 3 + 3 + 4 locks, forty cells, four rows. If any stage's lock count
+        # drifted the arithmetic would stop closing and the chain would leave a
+        # residue nothing finishes.
+        self.assertEqual(_STAGE_LOCKS + _STAGE_LOCKS + 4, 10)
+
+    def test_the_bridge_library_is_written_in_value_order(self) -> None:
+        # The cheap guard: within one key, families appear in non-increasing
+        # order of how many setups converted them. BridgeValueOrderTest pins
+        # what that order is for; this pins that the artefact has it.
+        converts = {}
+        for route in self.setups:
+            family = setup_family(route)
+            converts[family] = converts.get(family, 0) + 1
+        by_key = {}
+        for route in self.bridges:
+            key = route.name.split("-")[3]
+            by_key.setdefault(key, []).append(converts.get(bridge_family(route), 0))
+        contested = [values for values in by_key.values() if len(values) > 1]
+        self.assertTrue(contested, "no key offers two bridges -- order is untested")
+        for values in contested:
+            self.assertEqual(values, sorted(values, reverse=True))
+
+
+class ChainCompletesThroughTheRuntimeTest(unittest.TestCase):
+    """The claim, end to end: a SECOND perfect clear, from libraries alone.
+
+    Drives ``_default_pc_hook`` from a fresh board with the opener and chain
+    libraries loaded and the live solver turned down to nothing, so every
+    placement has to come out of a library. Twenty placements is two four-line
+    PCs exactly, and the funnel has to show it: no bails, no defective routes.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import itertools
+        import random
+
+        from ttr.agent.blitz.opener_routes import load_chained_route_libraries
+        from ttr.agent.blitz.recovery import RecoveryConfig
+
+        setup, completion = load_chained_route_libraries()
+        cls.config = RecoveryConfig(
+            pc_max_locks=1, pc_max_lines=1, pc_tail_limit=1,
+            pc_candidate_limit=1, pc_max_states=1,
+            opener_route_library=setup, completion_route_library=completion,
+        )
+        cls.orders = ["".join(p) for p in itertools.permutations("IJLOSTZ")]
+        cls.rng = random.Random(20260829)
+
+    def _drive(self, queue, limit=20):
+        from ttr.agent.blitz.recovery import _CommitmentState, _default_pc_hook
+        from ttr.board import Board
+
+        board = Board(list(queue))
+        state = _CommitmentState()
+        clears = []
+        for _ in range(limit):
+            decision = _default_pc_hook(board, self.config, state)
+            if decision is None:
+                break
+            board = decision.lock.board
+            if board.lock_metadata and board.lock_metadata[-1].all_clear:
+                clears.append(len(board.lock_history))
+        return clears, state, board
+
+    def test_some_bag_completes_two_perfect_clears(self) -> None:
+        from ttr.agent.input_planner import clear_legal_locks_cache
+
+        for _ in range(40):
+            queue = "".join(self.rng.choice(self.orders) for _ in range(4))
+            clears, state, _board = self._drive(queue)
+            clear_legal_locks_cache()
+            if len(clears) >= 2:
+                # Ten placements each, which is what says the second one is a
+                # four-line PC and not an incidental all-clear.
+                self.assertEqual(clears[:2], [10, 20], queue)
+                self.assertEqual(state.funnel.route_bail, 0, queue)
+                self.assertEqual(state.funnel.route_miss_defective, 0, queue)
+                return
+        self.fail("no bag in forty completed a second PC")
+
+    def test_the_second_clear_is_three_committed_routes(self) -> None:
+        from ttr.agent.input_planner import clear_legal_locks_cache
+
+        for _ in range(40):
+            queue = "".join(self.rng.choice(self.orders) for _ in range(4))
+            clears, state, _board = self._drive(queue)
+            clear_legal_locks_cache()
+            if len(clears) >= 2:
+                # Opener setup + opener completion + bridge + chain setup +
+                # chain completion. Five commits, ten pieces each half.
+                self.assertEqual(state.funnel.route_commit, 5, queue)
+                self.assertEqual(state.funnel.route_pieces, 20, queue)
+                return
+        self.fail("no bag in forty completed a second PC")
