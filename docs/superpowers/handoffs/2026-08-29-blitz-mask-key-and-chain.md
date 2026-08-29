@@ -55,6 +55,26 @@ commits at stage 2; the same route without a mask is still refused as
 `route_miss_unresolvable`; a mask that does not match is a coverage gap rather
 than a commit.
 
+### What it retires, and what it does not
+
+Over 40 sampled residues the queue lookup returns **1.53 candidates on average
+and the board lookup returns 1.00** — in a wider sample, 27 of 51 residues were
+ambiguous by queue and unambiguous by board. That is the O(candidates) replay
+saving, counted rather than claimed.
+
+It is not all of the ambiguity. `_normalized_current_hold` sorts the pair, so a
+route for `(current=I, hold=Z)` and one for `(current=Z, hold=I)` share a key —
+and they share a *board* too, so **no board key could separate them**. That
+ambiguity is about the queue, not the cells, and it is the cross-hold aliasing
+already known on this branch.
+
+The runtime settles it on the first target rather than on a replay: a swapped
+candidate's targets carry `used_hold` flags for the other orientation, so
+`targets[0]` cannot resolve and `_emit_route` drops it with the bail restored.
+That is why skipping the all-clear replay for a mask-keyed route is safe — the
+residual cost is one lock enumeration, not a whole board. Pinned as "exactly
+one candidate resolves, and it is the one that clears".
+
 ### Backfilled, not regenerated
 
 `backfill_route_masks.py` gives the 11,340 setup and 20,184 completion routes
