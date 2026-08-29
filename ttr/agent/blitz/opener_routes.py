@@ -60,3 +60,45 @@ def load_opener_route_libraries(
         OPENER_COMPLETION_ROUTE_PATH if completion_path is None else completion_path
     )
     return PcTransitionLibrary(setup), PcTransitionLibrary(completion)
+
+
+# The chain libraries: a second perfect clear, from the bag-phase-5 empty board
+# the opener lands on. Built by ``build_chain_routes.py``.
+OPENER_CHAIN_BRIDGE_ROUTE_PATH = Path("data/blitz/pco_chain_bridge_routes.json")
+OPENER_CHAIN_FINISH_ROUTE_PATH = Path("data/blitz/pco_chain_finish_routes.json")
+OPENER_CHAIN_COVERAGE_PATH = Path("data/blitz/pco_chain_coverage.json")
+
+
+def load_chained_route_libraries(
+    setup_path: str | Path | None = None,
+    completion_path: str | Path | None = None,
+    bridge_path: str | Path | None = None,
+    finish_path: str | Path | None = None,
+) -> tuple[PcTransitionLibrary, PcTransitionLibrary]:
+    """The opener libraries with the chain's routes folded in.
+
+    Two libraries, not four, because the runtime has two slots: one consulted
+    at every empty board and one at every residue. The chain's bridge belongs
+    in the first and its setup and completion in the second, which is the same
+    handoff the opener already uses -- ``_commit_library_route`` fires at every
+    empty board, not only the game's first, and that is the whole reason
+    chaining needs no new runtime path.
+
+    **Opener routes go in first, and that is load-bearing.** Candidates are
+    tried in library order and the first that runs is committed. The opener's
+    routes carry exact five-deep keys and the chain's carry preview prefixes,
+    so ``PcTransitionLibrary`` already returns exact matches ahead of prefix
+    matches -- but the file order agrees with it rather than relying on it, so
+    a chain route can never displace an opener route that also matched.
+    """
+    setup, completion = load_opener_route_libraries(setup_path, completion_path)
+    bridges = load_pc_routes_json(
+        OPENER_CHAIN_BRIDGE_ROUTE_PATH if bridge_path is None else bridge_path
+    )
+    finishes = load_pc_routes_json(
+        OPENER_CHAIN_FINISH_ROUTE_PATH if finish_path is None else finish_path
+    )
+    return (
+        PcTransitionLibrary(setup.routes + bridges),
+        PcTransitionLibrary(completion.routes + finishes),
+    )

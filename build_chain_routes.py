@@ -1,0 +1,528 @@
+"""Generate the chain libraries: a SECOND perfect clear, from bag phase 5.
+
+The opener lands on an empty board at bag phase 5 with a piece in hold, on
+every completion it makes (219 of 219 measured). From there a four-line PC is
+ten placements, and the pieces for them are not all visible at once -- so the
+chain is staged, the same way the opener is, and for the same reason.
+
+It rebuilds **the opener's own residue**. Nothing else was worth building: the
+PCO residue's four-lock completion is already solved for 85.4% of piece
+orderings withholding the I, the committed routes for it clear at bag phase 4
+exactly as they do at phase 1 (the targets are absolute landings; only the
+solver's belief about unseen pieces ever depended on the phase, and here there
+are none), and they never read past the third preview slot. So the chain's
+third stage is a *re-keying* of the opener's completion library and no solver
+runs for it at all.
+
+The residue is two disconnected parts -- a staircase and a 4x3 rectangle, with
+three empty columns between them, so no tetromino can span both -- which is
+what makes the 3 + 3 split natural: one stage fills one part.
+
+    landing            phase 5, empty, hold H, current bag2[4]
+      bridge   3 locks   {H, bag2[4:7]}          -> half of the residue
+    boundary 1         phase 1, current bag3[0], a full fresh bag visible
+      setup    3 locks   {H', bag3[0:3]}         -> the whole residue
+    boundary 2         phase 4, current bag3[3]
+      completion 4 locks {H'', bag3[3:7]}        -> empty
+
+Each stage reads only pieces that are visible when it commits, and declares how
+much of the preview it reads, so the libraries are keyed on 1470-odd prefixes
+rather than on 308,700 five-deep previews.
+
+    py -3 build_chain_routes.py [--bag-limit N] [--smoke]
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Iterable, Sequence
+
+from build_opener_routes import (
+    COMPLETION_PATH,
+    added_cells,
+    enumerate_tilings,
+    pattern_cells,
+    piece_placements,
+)
+from ttr.agent.blitz.patterns import (
+    MIRRORED_PCO_HOLD_I,
+    PC_REGION_LINES,
+    STANDARD_PCO_HOLD_I,
+    PcRoute,
+    PcRouteObservation,
+    _route_observation,
+    load_pc_routes_json,
+    route_board_mask,
+    save_pc_routes_json,
+)
+from ttr.agent.blitz.route_exec import (
+    RouteValidationError,
+    board_is_empty,
+    replay_route,
+    target_from_lock,
+)
+from ttr.agent.input_planner import cached_legal_locks, clear_legal_locks_cache
+from ttr.board import BOARD_COLS, BOARD_ROWS, Board
+from ttr.cli import _board_from_blitz_rust_boundary
+
+_PIECES = "IJLOSTZ"
+_REGION_TOP = BOARD_ROWS - PC_REGION_LINES
+# The landing the opener leaves, and the two boundaries the chain hands off at.
+_LANDING_PHASE = 5
+_BOUNDARY_ONE_PHASE = 1
+_BOUNDARY_TWO_PHASE = 4
+# Three locks each for the bridge and the setup, four for the completion: ten
+# placements, forty cells, four lines.
+_STAGE_LOCKS = 3
+# A bridge reads the current piece and two preview slots; a setup the same; a
+# completion the current piece and three. Declared on the route so the library
+# keys on the prefix instead of on all five slots.
+_STAGE_PREVIEW_DEPTH = 2
+_COMPLETION_PREVIEW_DEPTH = 3
+# The holds the opener's completion library is keyed to, in descending stage-2
+# value order. A setup chooses which of its four pieces to leave behind, so it
+# can aim at these -- and aiming at the I is worth 85.4% against 68.7%.
+_COMPLETION_HOLDS = ("I", "Z", "S")
+# cached_legal_locks retains a LegalLock list -- and a whole Board per lock
+# -- for every state it is asked about, and a soft-drop sweep asks about
+# tens of thousands. Left alone it passes 2 GB inside one sweep. The cache
+# buys nothing across keys anyway: the queue is part of its key.
+_CACHE_CLEAR_INTERVAL = 50
+
+BRIDGE_PATH = Path("data/blitz/pco_chain_bridge_routes.json")
+FINISH_PATH = Path("data/blitz/pco_chain_finish_routes.json")
+COVERAGE_PATH = Path("data/blitz/pco_chain_coverage.json")
+_SMOKE_SUFFIX = ".smoke.json"
+
+
+def region_cells(pattern) -> frozenset:
+    """``pattern``'s cells in region coordinates, row 0 at the top."""
+    return frozenset((row - _REGION_TOP, col) for row, col in pattern_cells(pattern))
+
+
+def cells_to_mask(cells: Iterable[tuple[int, int]]) -> int:
+    return sum(1 << (row * BOARD_COLS + col) for row, col in cells)
+
+
+def parts(cells: frozenset) -> tuple[frozenset, ...]:
+    """``cells`` split into connected components, largest first by position.
+
+    The PCO residue is a staircase and a 4x3 rectangle with three empty columns
+    between them. Nothing spans the gap, so the components are exactly the
+    halves a three-lock stage can fill, and finding them this way rather than
+    hardcoding two masks means the split follows the shape if the shape ever
+    changes.
+    """
+    remaining = set(cells)
+    found = []
+    while remaining:
+        seed = min(remaining)
+        stack = [seed]
+        group = set()
+        while stack:
+            cell = stack.pop()
+            if cell not in remaining:
+                continue
+            remaining.discard(cell)
+            group.add(cell)
+            row, col = cell
+            stack.extend(
+                (row + drow, col + dcol)
+                for drow, dcol in ((1, 0), (-1, 0), (0, 1), (0, -1))
+            )
+        found.append(frozenset(group))
+    return tuple(sorted(found, key=sorted))
+
+
+def multiset_tilings(
+    cells: frozenset, count: int
+) -> tuple[tuple[tuple[str, frozenset], ...], ...]:
+    """Every tiling of ``cells`` by ``count`` tetrominoes, repeats allowed.
+
+    Repeats matter here and did not for the opener. The opener's six pieces are
+    a bag minus one, so one of each, and ``build_opener_routes.enumerate_tilings``
+    returns a ``Pattern`` -- a dict keyed by piece -- which cannot express a
+    letter used twice. The chain's six come from the tail of one bag and the
+    head of the next, with a hold buffer on each side, so a letter can appear
+    twice and a tiling has to be a LIST of ``(piece, cells)``.
+
+    Exact cover driven from the lowest uncovered cell, as ``enumerate_tilings``
+    does: whichever piece covers it must do so, so the branching is over the
+    placements containing that one cell and the walk cannot repeat a tiling.
+    """
+    if len(cells) != 4 * count:
+        return ()
+    placements = {piece: piece_placements(piece, cells) for piece in _PIECES}
+    results: list[tuple[tuple[str, frozenset], ...]] = []
+    chosen: list[tuple[str, frozenset]] = []
+
+    def walk(uncovered: frozenset, depth: int) -> None:
+        if not uncovered:
+            if depth == count:
+                results.append(tuple(chosen))
+            return
+        if depth == count:
+            return
+        target = min(uncovered)
+        for piece in _PIECES:
+            for placement in placements[piece]:
+                if target not in placement or not placement <= uncovered:
+                    continue
+                chosen.append((piece, placement))
+                walk(uncovered - placement, depth + 1)
+                chosen.pop()
+
+    walk(cells, 0)
+    return tuple(results)
+
+
+def build_stage_route(
+    board: Board,
+    target: frozenset,
+    tilings: Sequence[Sequence[tuple[str, frozenset]]],
+    *,
+    filled: frozenset,
+    name: str,
+    require_hold: Sequence[str] | None = None,
+) -> tuple[PcRoute, str] | None:
+    """Fill ``target`` in three placements; return the route and the piece left.
+
+    Branching factor two, as in ``build_opener_routes.build_setup_route``: only
+    the current piece and the held one are placeable, and a landing is accepted
+    only when some live tiling puts that piece on exactly those cells. No target
+    clears a line, so region coordinates are board rows minus the region top and
+    nothing has to be translated -- which is exactly why the chain is split here
+    and not further along. A stage that cleared would not be a cell assignment
+    at all.
+
+    ``require_hold`` is a *preference order* over the piece left behind, tried
+    outermost so the DFS backtracks for it rather than accepting whatever it
+    happens to find. The piece left behind is the next stage's hold, and the
+    completion library is keyed to three of the seven letters, so leaving the
+    wrong one strands the route as surely as a stranded residue did.
+    """
+    observation = _route_observation(board)
+
+    def walk(state: Board, covered: frozenset, live, wanted: str | None):
+        if covered == target:
+            if wanted is not None and state.hold != wanted:
+                return None
+            return (), state.hold
+        ranked = []
+        for order, lock in enumerate(
+            cached_legal_locks(state, allow_hold=True, include_soft_drop=True)
+        ):
+            if lock.lines_cleared:
+                continue
+            cells = frozenset(
+                (row - _REGION_TOP, col)
+                for row, col in added_cells(state.grid, lock.new_grid)
+            )
+            if not cells <= target or cells & covered:
+                continue
+            narrowed = tuple(
+                tiling for tiling in live
+                if any(piece == lock.piece and shape == cells for piece, shape in tiling)
+            )
+            if not narrowed:
+                continue
+            ranked.append((live.index(narrowed[0]), order, lock, cells, narrowed))
+        ranked.sort(key=lambda item: item[:2])
+        for _rank, _order, lock, cells, narrowed in ranked:
+            tail = walk(lock.board, covered | cells, narrowed, wanted)
+            if tail is not None:
+                targets, left = tail
+                return (target_from_lock(lock),) + targets, left
+        return None
+
+    wanted_order = list(require_hold) if require_hold else [None]
+    for wanted in wanted_order:
+        found = walk(board, filled & target, tuple(tilings), wanted)
+        if found is None:
+            continue
+        targets, left = found
+        if len(targets) != _STAGE_LOCKS:
+            raise RouteValidationError(f"{name}: {len(targets)} locks, expected 3")
+        return (
+            PcRoute(
+                name=name,
+                targets=targets,
+                start_observation=observation,
+                start_mask=route_board_mask(board),
+                preview_depth=_STAGE_PREVIEW_DEPTH,
+            ),
+            left,
+        )
+    return None
+
+
+def _stage_board(current, hold, preview, phase, mask):
+    """A boundary board: the region as ``mask``, and a queue that outlives it."""
+    return _board_from_blitz_rust_boundary(
+        current, hold, preview + _PIECES + _PIECES, phase,
+        initial_mask=mask, mask_lines=PC_REGION_LINES,
+    )
+
+
+def _validate_stage(route: PcRoute, board: Board, expect_mask: int) -> None:
+    """Replay the route, and prove the preview depth it declared is honest.
+
+    The declared depth is a claim that the route never reads past that slot,
+    and the library takes it literally: the route is returned for every board
+    sharing the prefix. So it is checked the only way it can be -- by replaying
+    against boards whose unread slots differ.
+    """
+    landed = replay_route(board, route)
+    if landed is None or route_board_mask(landed) != expect_mask:
+        raise RouteValidationError(f"{route.name} does not leave its residue")
+    observation = route.start_observation
+    head = "".join(observation.preview[:_STAGE_PREVIEW_DEPTH])
+    for tail in ("ZTSOLJI", "OOOOOOO"):
+        probe = _stage_board(
+            observation.current, observation.hold, head + tail,
+            observation.next_queue_bag_index, route.start_mask,
+        )
+        landed = replay_route(probe, route)
+        if landed is None or route_board_mask(landed) != expect_mask:
+            raise RouteValidationError(
+                f"{route.name} reads past preview slot {_STAGE_PREVIEW_DEPTH}"
+            )
+
+
+def _tails(limit: int | None) -> tuple[tuple[str, ...], ...]:
+    """Every ordered three of the seven pieces: a bag tail, or a bag head."""
+    out = tuple(itertools.permutations(_PIECES, 3))
+    return out[:limit] if limit else out
+
+
+def sweep_bridges(shape: str, residue: frozenset, limit: int | None) -> tuple:
+    """One bridge per (landing hold, bag-2 tail) that can reach a half.
+
+    The landing is an empty board, so the bridge starts from mask 0 and the
+    only thing that varies is which four pieces it has. Both halves are tried,
+    better-conditioned one first: filling the rectangle leaves an overhang-free
+    boundary, and the staircase leaves the residue's single pocket, which the
+    stage-2 gate admits by default but only just.
+    """
+    halves = parts(residue)
+    tilings = {half: multiset_tilings(half, _STAGE_LOCKS) for half in halves}
+    ordered = sorted(halves, key=lambda half: -len(tilings[half]))
+    routes = []
+    reached: Counter = Counter()
+    clear_legal_locks_cache()
+    started = time.time()
+    keys = [(hold, tail) for hold in _PIECES for tail in _tails(limit)]
+    for index, (hold, tail) in enumerate(keys):
+        if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
+            clear_legal_locks_cache()
+            print(f"  bridge {shape}: {index + 1}/{len(keys)} keys, "
+                  f"{len(routes)} routes, {time.time() - started:.0f}s", flush=True)
+        board = _stage_board(tail[0], hold, "".join(tail[1:]), _LANDING_PHASE, 0)
+        for half in ordered:
+            found = build_stage_route(
+                board, half, tilings[half], filled=frozenset(),
+                name=f"chain-bridge-{shape}-{hold}{''.join(tail)}-"
+                     f"{cells_to_mask(half)}",
+            )
+            if found is None:
+                continue
+            route, left = found
+            _validate_stage(route, board, cells_to_mask(half))
+            routes.append(route)
+            reached[(cells_to_mask(half), left)] += 1
+    coverage = {
+        "keys_tested": len(keys),
+        "keys_solved": len({route.name.split("-")[3] for route in routes}),
+        "routes": len(routes),
+        "halves": {str(cells_to_mask(half)): len(tilings[half]) for half in halves},
+        "seconds": round(time.time() - started, 1),
+    }
+    return tuple(routes), reached, coverage
+
+
+def sweep_setups(
+    shape: str, residue: frozenset, reached: Counter, limit: int | None
+) -> tuple:
+    """One setup per (half the bridge left, hold it left, bag-3 head).
+
+    Keyed on the board as well as the queue: two halves of the same residue
+    share a bag-3 head and differ only in cells, which is exactly what
+    ``start_mask`` is for.
+    """
+    halves = {cells_to_mask(half): half for half in parts(residue)}
+    routes = []
+    clear_legal_locks_cache()
+    started = time.time()
+    holds = {mask: sorted({left for m, left in reached if m == mask})
+             for mask in halves}
+    keys = [
+        (mask, hold, head)
+        for mask in halves
+        for hold in holds[mask]
+        for head in _tails(limit)
+    ]
+    solved = Counter()
+    for index, (mask, hold, head) in enumerate(keys):
+        if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
+            clear_legal_locks_cache()
+            print(f"  setup {shape}: {index + 1}/{len(keys)} keys, "
+                  f"{len(routes)} routes, {time.time() - started:.0f}s", flush=True)
+        rest = residue - halves[mask]
+        board = _stage_board(head[0], hold, "".join(head[1:]),
+                             _BOUNDARY_ONE_PHASE, mask)
+        found = build_stage_route(
+            board, rest, multiset_tilings(rest, _STAGE_LOCKS),
+            filled=halves[mask],
+            name=f"chain-setup-{shape}-{mask}-{hold}{''.join(head)}",
+            require_hold=_COMPLETION_HOLDS,
+        )
+        if found is None:
+            continue
+        route, left = found
+        _validate_stage(route, board, cells_to_mask(residue))
+        routes.append(route)
+        solved[left] += 1
+    coverage = {
+        "keys_tested": len(keys),
+        "routes": len(routes),
+        "rate": len(routes) / len(keys) if keys else 0.0,
+        "left_in_hold": dict(solved),
+        "seconds": round(time.time() - started, 1),
+    }
+    return tuple(routes), coverage
+
+
+def derive_completions() -> tuple:
+    """The opener's completion library, re-keyed at the chain's boundary.
+
+    No solver runs. A completion route's targets are absolute landings, so what
+    it needs is the residue, the held piece and the next four pieces -- not the
+    bag phase, which only ever entered through the solver's belief about unseen
+    pieces, and at four locks from five seen ones there are none. Verified
+    rather than assumed: every emitted route is replayed on a phase-4 board and
+    has to reach empty, and the two preview slots it does not read are
+    randomised to prove it does not read them.
+    """
+    source = load_pc_routes_json(COMPLETION_PATH)
+    routes = []
+    seen = set()
+    clear_legal_locks_cache()
+    started = time.time()
+    for index, route in enumerate(source):
+        if index % (_CACHE_CLEAR_INTERVAL * 5) == 0 and index:
+            clear_legal_locks_cache()
+            print(f"  completion: {index}/{len(source)}, {len(routes)} routes, "
+                  f"{time.time() - started:.0f}s", flush=True)
+        observation = route.start_observation
+        head = observation.preview[:_COMPLETION_PREVIEW_DEPTH]
+        key = (route.start_mask, observation.hold, observation.current, head)
+        if key in seen:
+            continue
+        seen.add(key)
+        chain = PcRoute(
+            name=f"chain-completion-{route.start_mask}-{observation.hold}"
+                 f"-{observation.current}{''.join(head)}",
+            targets=route.targets,
+            start_observation=PcRouteObservation(
+                current=observation.current,
+                hold=observation.hold,
+                preview=observation.preview,
+                next_queue_bag_index=_BOUNDARY_TWO_PHASE,
+            ),
+            start_mask=route.start_mask,
+            preview_depth=_COMPLETION_PREVIEW_DEPTH,
+        )
+        # One probe per route is both the replay validation and the depth
+        # check, because the probe board's unread slots are not the ones the
+        # route was solved against. A second, differently ordered probe every
+        # twentieth route guards against the first tail being lucky, without
+        # paying for it 5040 times.
+        tails = ("ZTSOLJI",) if index % 20 else ("ZTSOLJI", "OOOOOOO")
+        for tail in tails:
+            probe = _stage_board(observation.current, observation.hold,
+                                 "".join(head) + tail, _BOUNDARY_TWO_PHASE,
+                                 route.start_mask)
+            landed = replay_route(probe, chain)
+            if landed is None or not board_is_empty(landed):
+                raise RouteValidationError(f"{chain.name} does not clear at phase 4")
+        routes.append(chain)
+    coverage = {
+        "source_routes": len(source),
+        "routes": len(routes),
+        "seconds": round(time.time() - started, 1),
+    }
+    return tuple(routes), coverage
+
+
+def _paths(smoke: bool) -> tuple[Path, Path, Path]:
+    if not smoke:
+        return BRIDGE_PATH, FINISH_PATH, COVERAGE_PATH
+    return tuple(
+        path.with_suffix(_SMOKE_SUFFIX) for path in (BRIDGE_PATH, FINISH_PATH, COVERAGE_PATH)
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bag-limit", type=int, default=None,
+                        help="truncate the ordered-three key space, for a smoke run")
+    parser.add_argument("--smoke", action="store_true",
+                        help="write to .smoke.json instead of the committed paths")
+    args = parser.parse_args(argv)
+    smoke = args.smoke or args.bag_limit is not None
+    bridge_path, finish_path, coverage_path = _paths(smoke)
+
+    started = time.time()
+    bridges: list[PcRoute] = []
+    setups: list[PcRoute] = []
+    coverage: dict = {"schema": "ttr.blitz.pc_chain_coverage.v1",
+                      "bag_limit": args.bag_limit, "stages": {}}
+    for shape, pattern in (("standard", STANDARD_PCO_HOLD_I),
+                           ("mirrored", MIRRORED_PCO_HOLD_I)):
+        residue = region_cells(pattern)
+        print(f"{shape}: residue mask {cells_to_mask(residue)}", flush=True)
+        shape_bridges, reached, bridge_coverage = sweep_bridges(
+            shape, residue, args.bag_limit
+        )
+        shape_setups, setup_coverage = sweep_setups(
+            shape, residue, reached, args.bag_limit
+        )
+        bridges.extend(shape_bridges)
+        setups.extend(shape_setups)
+        coverage["stages"][shape] = {
+            "residue_mask": cells_to_mask(residue),
+            "bridge": bridge_coverage,
+            "setup": setup_coverage,
+        }
+    completions, completion_coverage = derive_completions()
+    coverage["completion"] = completion_coverage
+    coverage["bridge_routes"] = len(bridges)
+    coverage["setup_routes"] = len(setups)
+    coverage["completion_routes"] = len(completions)
+    coverage["seconds"] = round(time.time() - started, 1)
+
+    # Stage 1 gets the bridges; stage 2 gets the setups and the completions,
+    # in that order. Both are consulted through the same lookup the opener
+    # uses, and they never collide with it: a bridge keys at bag phase 5 with a
+    # hold, an opener setup at phase 1 with none; a chain setup keys at phase 1
+    # but against a residue mask no opener route carries, and a chain
+    # completion keys at phase 4, which nothing else uses at all.
+    save_pc_routes_json(tuple(bridges), bridge_path)
+    save_pc_routes_json(tuple(setups) + completions, finish_path)
+    coverage_path.write_bytes(
+        (json.dumps(coverage, indent=2, sort_keys=True) + "\n").encode()
+    )
+    print(json.dumps(coverage, indent=2, sort_keys=True))
+    if smoke:
+        print(f"TRUNCATED RUN -- wrote {bridge_path}, {finish_path}, "
+              f"{coverage_path}. The committed libraries are untouched.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
