@@ -4164,3 +4164,64 @@ class PreferredLandingHoldTest(unittest.TestCase):
 
     def test_the_default_is_the_piece_the_chain_needs(self) -> None:
         self.assertEqual(build_opener_routes._PREFERRED_LANDING_HOLD, "T")
+
+
+class WithholdablePiecesTest(unittest.TestCase):
+    """Which pieces a combination CAN withhold was never a design choice.
+
+    A setup route never clears a line, so its six placements are six real
+    tetrominoes tiling the residue's 24 cells. The residue is checkerboard
+    unbalanced by two, and a tetromino covers two of each colour except the
+    ``T``, which covers three and one -- so the six must contain an ODD number
+    of ``T``s. One bag supplies one, so **the ``T`` is always placed and can
+    never be the withheld piece.**
+
+    That is why no ``T`` combination exists, and why the second PC starts with
+    a ``T`` in hold on 3 of 240 landings. It is a property of the shape, not a
+    gap in the generator, and it can only be changed by changing the shape.
+    """
+
+    def _imbalance(self, pattern) -> int:
+        cells = pattern_cells(pattern)
+        black = sum(1 for row, col in cells if (row + col) % 2 == 0)
+        return black - (len(cells) - black)
+
+    def test_the_residue_is_checkerboard_unbalanced(self) -> None:
+        for name in ("standard", "mirrored"):
+            with self.subTest(pattern=name):
+                self.assertEqual(abs(self._imbalance(combination_pattern(name))), 2)
+
+    def test_no_combination_can_withhold_the_t(self) -> None:
+        for name in ("standard", "mirrored"):
+            with self.subTest(pattern=name):
+                self.assertEqual(
+                    _combination_tilings(combination_pattern(name), "T"), ()
+                )
+
+    def test_the_combination_list_is_exactly_what_the_shape_can_spare(self) -> None:
+        """Not a subset of it, and not a preference over it -- all of it.
+
+        If this ever fails because a piece became withholdable, the combination
+        list is leaving coverage on the table; if it fails the other way, a
+        combination is being generated that cannot exist.
+        """
+        for name in ("standard", "mirrored"):
+            with self.subTest(pattern=name):
+                pattern = combination_pattern(name)
+                spare = {
+                    piece for piece in "IJLOSTZ"
+                    if _combination_tilings(pattern, piece)
+                }
+                built = {
+                    held for combination, held in _COMBINATIONS
+                    if combination_pattern(combination) == pattern
+                }
+                self.assertEqual(built, spare)
+
+    def test_the_t_is_wanted_but_unreachable(self) -> None:
+        # Withholding a T would convert at stage 2 as well as the I does -- it
+        # is not that the T is a bad piece to hold, it is that the residue
+        # cannot spare it. Recorded so the next reader does not re-derive it.
+        self.assertNotIn(
+            "T", {held for _combination, held in _COMBINATIONS}
+        )

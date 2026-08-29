@@ -447,3 +447,92 @@ free: it is a stage-1 sweep plus a held-`T` completion sweep, and it *moves*
 3. **Per-leftover shapes**, which is what the published tables actually do and
    what the remaining 70.8% → 23.3% gap is. This is the expensive one: a
    completion library per target shape.
+
+## Part 4 — steps 1 and 2, and a piece that cannot be withheld
+
+### Step 1: the completion now chooses its leftover, and it buys 3.7 points
+
+`_completion_targets` prefers, among plans that already clear, one that leaves
+a `T` in the buffer. Coverage cannot move — the preference only reorders
+bridging plans and falls back to the first — which is pinned rather than
+argued, since a preference that turned a solved prefix into an unsolved one
+would move the anchor.
+
+**My own ceiling for this was wrong and the correction is the useful part.** I
+derived 4/7 = 57% from how often a `T` is *available* to the completion.
+Measured over 272 solved prefixes:
+
+| | rate |
+|---|---|
+| `T` among the five available | 67.6% |
+| first plan leaves a `T` (what we shipped) | 1.8% |
+| **some plan leaves a `T`** (what preferring buys) | **7.4%** |
+
+4/7 bounded availability, not feasibility. The library's own arithmetic says
+3.7% today, so the lever is 3.7 → 7.4 points of landing-hold-`T`, which moves
+`T`-availability from 37.5% to about 41% and the second-PC rate by roughly half
+a point in the restructured design. Real, free, and small.
+
+**The committed library is not regenerated here.** Realising the 3.7 points
+means re-sweeping stage 2 — 5040 solves plus 30,240 route validations, about
+three and a half hours — for about +0.5 points. That is poor value on its own
+and good value folded into the next regeneration something else forces. The
+code change is in; the sweep is a separate decision.
+
+### Step 2: the curated set does not compress — cost warning before building
+
+Set cover over 40 real landings, requiring the whole chain:
+
+    chainable with SOME intermediate   11/40 = 0.275
+    reachable via a connected half      2/40 = 0.050   <- what we ship
+    distinct masks that work               43
+    best single mask covers                 3 of the 11
+    masks to cover all 11                   9, every one straddling
+
+After the first mask it is **one landing per mask**. A set of four buys about
+55% of what is achievable; nine buys all of it *on this sample* and will buy
+less on a fresh one, because 43 masks across 11 landings is almost no sharing.
+
+Each mask costs roughly 54 minutes of setup sweeping across both shapes
+(`|S| × 7 holds × 210 heads × 1.1 s × 2`), plus bridge attempts. So:
+
+| curated set | build | delivers (landings) | of games |
+|---|---|---|---|
+| 4 masks | ~4.6 h | ~13% | ~8% |
+| 9 masks | ~9.6 h | ~23% | ~14% |
+| enough to generalise | 20–40 masks, **18–36 h** | — | — |
+
+Against today's 1.7%. **I stopped here rather than start**, per the standing
+instruction. The two alternatives I costed and rejected: keying the bridge on
+the full five-deep preview is 308,700 keys at ~1 s of DFS each (86 h), and a
+single six-lock stage-1 route is 308,700 keys at ~8.75 s (750 h).
+
+### The `T`-withholding combination is impossible, not expensive
+
+Asked to cost it; the answer is that it cannot be built on this shape.
+
+A setup route never clears a line, so its six placements are six real
+tetrominoes tiling the residue's 24 cells. The residue is checkerboard
+**unbalanced by two**, and every tetromino covers two of each colour except the
+`T`, which covers three and one — so the six must contain an **odd** number of
+`T`s. One bag supplies one. **The `T` is always placed, and can never be the
+withheld piece.**
+
+    six-piece tilings withholding I 2, O 2, Z 2, and J 0, L 0, S 0, T 0
+    stage 1 withholding T: 0/150 sampled orderings
+    stage 1 withholding I: 56/150 = 0.373   (library says 0.375 — the control)
+
+So the combination list was never a design choice: `I`, `O`, `Z` for the
+standard shape and `I`, `O`, `S` for its mirror are *exactly* the pieces the
+shape can spare. `WithholdablePiecesTest` pins that both ways.
+
+And it is not that the `T` is a poor piece to hold — measured, it is the best:
+
+    stage 2 withholding T: 175/200 = 0.875
+    stage 2 withholding I: 177/200 = 0.885   (library 0.854 over all 840)
+
+A `T` combination would convert about as well as the `I` and would put a `T` in
+hold on every ordering it covered. It is unreachable for one reason: the shape.
+**That makes step 3 — a residue chosen per leftover class — the only route to
+the `T` lever, not merely the most expensive one.** A shape with even
+checkerboard balance can spare its `T`.
