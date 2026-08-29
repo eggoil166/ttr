@@ -220,18 +220,36 @@ def pc_route_observation_from_data(data: object) -> PcRouteObservation | None:
 
 
 def pc_target_to_data(target: PcTarget) -> dict[str, Any]:
-    return {
+    """``target`` as JSON, with its optional fields omitted when they are None.
+
+    ``expected_hard_drop_cells``, ``expected_soft_drop_cells`` and
+    ``expected_score_delta`` are None on every route any generator in this
+    repository has ever produced -- 148,776 of 148,776 targets on the committed
+    libraries -- and writing them out cost about a third of a 56 MB artefact to
+    say nothing three times per target.
+
+    Omission is load-compatible in both directions, and not by luck:
+    ``pc_target_from_data`` reads all four optional fields through ``data.get``
+    and defaults them to None, so a slimmed file loads in a reader that
+    predates this change and a fat file still loads here. Only fields that ARE
+    None are dropped, so a target that ever carries one still round-trips.
+    """
+    data: dict[str, Any] = {
         "piece": target.piece,
         "rot": target.rot,
         "row": target.row,
         "col": target.col,
         "cleared": target.cleared,
-        "expected_spin_kind": _spin_kind_to_data(target.expected_spin_kind),
-        "expected_hard_drop_cells": target.expected_hard_drop_cells,
-        "expected_soft_drop_cells": target.expected_soft_drop_cells,
-        "expected_score_delta": target.expected_score_delta,
         "used_hold": target.used_hold,
     }
+    optional = (
+        ("expected_spin_kind", _spin_kind_to_data(target.expected_spin_kind)),
+        ("expected_hard_drop_cells", target.expected_hard_drop_cells),
+        ("expected_soft_drop_cells", target.expected_soft_drop_cells),
+        ("expected_score_delta", target.expected_score_delta),
+    )
+    data.update({key: value for key, value in optional if value is not None})
+    return data
 
 
 def pc_target_from_data(data: object) -> PcTarget:
@@ -303,8 +321,21 @@ def pc_routes_from_data(data: object) -> tuple[PcRoute, ...]:
 
 
 def save_pc_routes_json(routes: tuple[PcRoute, ...], path: str | Path) -> None:
+    """Write ``routes`` as compact JSON.
+
+    No ``indent``, and no whitespace in the separators. These files are read by
+    machines and by nothing else: the committed libraries run to tens of
+    thousands of routes, so an indented one is no more reviewable in a diff
+    than a compact one, and the indentation was costing roughly half the bytes.
+
+    ``sort_keys`` stays. Determinism is what lets two regenerations be compared
+    byte for byte, which is how "the completion library did not change" was
+    established on this branch rather than argued.
+    """
     Path(path).write_text(
-        json.dumps(pc_routes_to_data(routes), indent=2, sort_keys=True) + "\n",
+        json.dumps(
+            pc_routes_to_data(routes), sort_keys=True, separators=(",", ":")
+        ) + "\n",
         encoding="utf-8",
         # Without this, write_text translates every newline to CRLF on Windows
         # and a committed route library ends up with different bytes depending

@@ -213,6 +213,75 @@ class PcTargetHoldTest(unittest.TestCase):
         self.assertFalse(PcTarget(piece="O", rot=0, row=38, col=0, cleared=0).used_hold)
 
 
+class SlimSerialisationTest(unittest.TestCase):
+    """The route JSON omits optional fields that are None, and is not indented.
+
+    ``expected_hard_drop_cells``, ``expected_soft_drop_cells`` and
+    ``expected_score_delta`` are None on all 148,776 targets in the committed
+    libraries. Writing them cost about a third of a 56 MB artefact; the
+    indentation cost about half of what was left.
+
+    The saving is only safe because omission is load-compatible in both
+    directions -- ``pc_target_from_data`` reads them through ``data.get`` --
+    and that is what these tests are for. A future change that starts writing
+    them again is not a bug; one that starts *requiring* them is.
+    """
+
+    def test_optional_fields_are_omitted_when_none(self) -> None:
+        data = pc_target_to_data(PcTarget(piece="I", rot=0, row=39, col=3, cleared=0))
+        self.assertEqual(
+            sorted(data), ["cleared", "col", "piece", "rot", "row", "used_hold"]
+        )
+
+    def test_an_optional_field_that_is_set_is_written_and_round_trips(self) -> None:
+        # The omission must be conditional. A blanket drop would silently lose
+        # data the moment any generator started producing it.
+        target = PcTarget(
+            piece="I", rot=0, row=39, col=3, cleared=1, expected_score_delta=800
+        )
+        data = pc_target_to_data(target)
+        self.assertEqual(data["expected_score_delta"], 800)
+        self.assertEqual(pc_target_from_data(data), target)
+
+    def test_a_fat_legacy_payload_still_loads(self) -> None:
+        # The other direction: a file written before the slimming must still
+        # read, explicit nulls and all.
+        target = PcTarget(piece="I", rot=0, row=39, col=3, cleared=0)
+        fat = dict(pc_target_to_data(target))
+        fat.update(
+            expected_hard_drop_cells=None,
+            expected_soft_drop_cells=None,
+            expected_score_delta=None,
+            expected_spin_kind=None,
+        )
+        self.assertEqual(pc_target_from_data(fat), target)
+
+    def test_the_committed_libraries_are_written_compactly(self) -> None:
+        # Pins the saving itself. An indented library reads identically and
+        # would triple the artefact, so nothing else would notice.
+        for path in (SETUP_PATH, COMPLETION_PATH):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.name):
+                self.assertEqual(text.count(chr(10)), 1, "should be one line")
+                self.assertNotIn(", ", text)
+                self.assertNotIn("expected_hard_drop_cells", text)
+                self.assertNotIn("expected_soft_drop_cells", text)
+                self.assertNotIn("expected_score_delta", text)
+
+    def test_the_writer_itself_emits_compact_json(self) -> None:
+        # Distinct from the committed-file check above, which would pass
+        # against a fat writer for as long as nobody regenerated. This is the
+        # one that fails the moment ``indent`` comes back.
+        routes = _spread(load_pc_routes_json(SETUP_PATH), 6)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routes.json"
+            save_pc_routes_json(tuple(routes), path)
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count(chr(10)), 1, "should be one line")
+            self.assertNotIn(", ", text)
+            self.assertEqual(load_pc_routes_json(path), tuple(routes))
+
+
 class ResolveTargetTest(unittest.TestCase):
     def test_resolves_a_lock_taken_from_the_same_board(self) -> None:
         board = _osilz_board()
