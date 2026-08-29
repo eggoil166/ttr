@@ -217,6 +217,8 @@ def build_stage_route(
     filled: frozenset,
     name: str,
     require_hold: Sequence[str] | None = None,
+    locks: int = _STAGE_LOCKS,
+    preview_depth: int | None = _STAGE_PREVIEW_DEPTH,
 ) -> tuple[PcRoute, str] | None:
     """Fill ``target`` in three placements; return the route and the piece left.
 
@@ -288,15 +290,17 @@ def build_stage_route(
     if found is None:
         return None
     _rank, targets, left = found
-    if len(targets) != _STAGE_LOCKS:
-        raise RouteValidationError(f"{name}: {len(targets)} locks, expected 3")
+    if len(targets) != locks:
+        raise RouteValidationError(
+            f"{name}: {len(targets)} locks, expected {locks}"
+        )
     return (
         PcRoute(
             name=name,
             targets=targets,
             start_observation=observation,
             start_mask=route_board_mask(board),
-            preview_depth=_STAGE_PREVIEW_DEPTH,
+            preview_depth=preview_depth,
         ),
         left,
     )
