@@ -3824,6 +3824,87 @@ class MaskSeparatesTheMirrorsTest(unittest.TestCase):
             wrong, 0, "stripping the mask changed nothing -- is it load-bearing?"
         )
 
+    def test_the_board_lookup_narrows_what_the_queue_lookup_cannot(self) -> None:
+        """The replays the mask retires, counted rather than asserted.
+
+        Every stage-2 lookup used to replay each candidate to an empty board to
+        find out which one it was for. The mask decides it in the index, so the
+        saving is exactly the ambiguity it removes: how many candidates the
+        queue key returns that the board key does not.
+
+        It does not remove all of it, and the residue is worth naming.
+        ``_normalized_current_hold`` sorts the pair, so a route for
+        ``(current=I, hold=Z)`` and one for ``(current=Z, hold=I)`` share a key
+        — and they also share a *board*, so no board key could separate them.
+        That ambiguity is about the queue, not the cells.
+        """
+        library = PcTransitionLibrary(self.completions)
+        by_observation = 0
+        by_board = 0
+        narrowed = 0
+        for route in _spread(self.completions, 40):
+            observation = route.start_observation
+            board = ttr.cli._board_from_blitz_rust_boundary(
+                observation.current,
+                observation.hold,
+                "".join(observation.preview),
+                observation.next_queue_bag_index,
+                initial_mask=route.start_mask,
+                mask_lines=PC_REGION_LINES,
+            )
+            queue_hits = library.routes_for_observation(observation)
+            board_hits = library.routes_for_board(board)
+            self.assertLessEqual(len(board_hits), len(queue_hits))
+            # Never zero: a route is always keyed to its own board.
+            self.assertGreaterEqual(len(board_hits), 1, route.name)
+            by_observation += len(queue_hits)
+            by_board += len(board_hits)
+            narrowed += len(board_hits) < len(queue_hits)
+        self.assertGreater(
+            narrowed, 0, "no sampled residue was narrowed -- nothing retired"
+        )
+        self.assertLess(by_board, by_observation)
+
+    def test_what_the_mask_leaves_ambiguous_is_the_current_hold_swap(self) -> None:
+        """And the runtime settles it on the first target, not on a replay.
+
+        A swapped candidate's targets carry ``used_hold`` flags for the other
+        orientation, so its first target cannot resolve -- which is why
+        skipping the all-clear replay for a mask-keyed route is safe. The cost
+        of the residual ambiguity is one lock enumeration, not a whole board.
+        """
+        library = PcTransitionLibrary(self.completions)
+        checked = 0
+        for route in _spread(self.completions, 40):
+            observation = route.start_observation
+            board = ttr.cli._board_from_blitz_rust_boundary(
+                observation.current,
+                observation.hold,
+                "".join(observation.preview),
+                observation.next_queue_bag_index,
+                initial_mask=route.start_mask,
+                mask_lines=PC_REGION_LINES,
+            )
+            candidates = library.routes_for_board(board)
+            resolvable = [
+                candidate for candidate in candidates
+                if resolve_target(board, candidate.targets[0]) is not None
+            ]
+            self.assertEqual(len(resolvable), 1, route.name)
+            self.assertTrue(route_reaches_empty(board, resolvable[0]), route.name)
+            if len(candidates) > 1:
+                checked += 1
+                for candidate in candidates:
+                    start = candidate.start_observation
+                    self.assertEqual(
+                        {start.current, start.hold},
+                        {observation.current, observation.hold},
+                        candidate.name,
+                    )
+        self.assertGreater(
+            checked, 0, "no sampled residue kept two candidates -- nothing tested"
+        )
+
     def test_the_committed_libraries_all_carry_a_mask(self) -> None:
         for label, routes in (
             ("setup", load_pc_routes_json(SETUP_PATH)),
