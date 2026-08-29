@@ -41,6 +41,7 @@ def main():
     )
     orders = ["".join(p) for p in itertools.permutations(PIECES)]
     tally = collections.Counter()
+    stages = collections.Counter()
     funnels = collections.Counter()
     for index in range(count):
         board = Board(list("".join(rng.choice(orders) for _ in range(5))))
@@ -54,6 +55,11 @@ def main():
             if board.lock_metadata and board.lock_metadata[-1].all_clear:
                 clears += 1
         tally[clears] += 1
+        # The commit count is the chain's own funnel, and a cleaner one than
+        # the route counters: 2 is the opener alone, 3 is a bridge that found
+        # no setup, 4 is a setup that found no completion, 5 is the whole
+        # chain. Nothing else distinguishes those.
+        stages[state.funnel.route_commit] += 1
         for key, value in state.funnel.items():
             funnels[key] += value
         if index % 20 == 19:
@@ -68,6 +74,11 @@ def main():
     if ones:
         print(f"  chain rate given an opener PC: {twos / ones:.4f}")
     print(f"  distribution: {dict(sorted(tally.items()))}")
+    labels = {0: "no opener setup", 1: "no opener completion", 2: "no bridge",
+              3: "no chain setup", 4: "no chain completion", 5: "full chain"}
+    print("  commits: " + ", ".join(
+        f"{count} {labels.get(commits, commits)}"
+        for commits, count in sorted(stages.items())))
     print(f"  funnel: { {k: v for k, v in sorted(funnels.items()) if v} }")
     return 0
 
