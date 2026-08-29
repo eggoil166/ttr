@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import contextlib
 import io
 import json
@@ -4075,3 +4076,91 @@ class PreviewPrefixIndexTest(unittest.TestCase):
             library = PcTransitionLibrary(load_pc_routes_json(path))
             self.assertEqual(library._prefix_depths, ())
             self.assertEqual(library._prefix_indexed, {})
+
+
+class PreferredLandingHoldTest(unittest.TestCase):
+    """Which piece the completion leaves behind is chosen, not incidental.
+
+    Four of five available pieces are placed and the fifth is the board's hold
+    when the opener lands. The second PC converts 39% against 15% on whether
+    that piece -- with the tail of bag 2 -- includes a ``T``, and until this
+    existed it was whatever the solver returned first.
+
+    The load-bearing property is that choosing cannot cost coverage: the
+    preference only reorders plans that already clear.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.residue = residue_board(_STANDARD_BAG1)
+        cls.mask = route_board_mask(cls.residue)
+
+    def _targets(self, bag2, prefer):
+        start = completion_start_board(self.residue, bag2, held="I")
+        return build_opener_routes._completion_targets(
+            start, self.mask, bag2[:4], "I", prefer
+        )
+
+    def test_the_leftover_is_the_piece_the_locks_do_not_place(self) -> None:
+        locks = [PcTarget(piece, 0, 39, 0, 0) for piece in "IJLO"]
+        self.assertEqual(
+            build_opener_routes.completion_leftover("I", "JLOS", locks), "S"
+        )
+
+    def test_a_repeated_letter_is_counted_as_a_multiset(self) -> None:
+        # The withheld letter also appears in bag 2, so "the piece not placed"
+        # is a multiset difference and not a set difference.
+        locks = [PcTarget(piece, 0, 39, 0, 0) for piece in "IJLO"]
+        self.assertEqual(
+            build_opener_routes.completion_leftover("I", "IJLO", locks), "I"
+        )
+
+    def test_preferring_does_not_change_which_prefixes_solve(self) -> None:
+        """The condition the whole change rests on: coverage is identical.
+
+        A preference that could turn a solved prefix into an unsolved one would
+        move ``opener_pc_rate``, which is the anchor every measurement on this
+        branch is compared against.
+        """
+        for bag2 in _spread(
+            [route.name.rsplit("-", 1)[-1] for route in load_pc_routes_json(
+                COMPLETION_PATH
+            ) if _route_pattern_and_bag(route)[0] == "standard"],
+            6,
+        ):
+            with self.subTest(bag2=bag2):
+                plain, plain_bridged = self._targets(bag2, None)
+                preferred, preferred_bridged = self._targets(bag2, "T")
+                self.assertEqual(plain is None, preferred is None)
+                self.assertEqual(plain_bridged, preferred_bridged)
+
+    def test_a_preferred_plan_is_taken_when_one_exists(self) -> None:
+        """And when none does, the first plan is returned unchanged."""
+        checked = collections.Counter()
+        for bag2 in _spread(
+            [route.name.rsplit("-", 1)[-1] for route in load_pc_routes_json(
+                COMPLETION_PATH
+            ) if _route_pattern_and_bag(route)[0] == "standard"],
+            10,
+        ):
+            plain, _ = self._targets(bag2, None)
+            preferred, _ = self._targets(bag2, "T")
+            if plain is None:
+                continue
+            left_plain = build_opener_routes.completion_leftover(
+                "I", bag2[:4], plain
+            )
+            left_preferred = build_opener_routes.completion_leftover(
+                "I", bag2[:4], preferred
+            )
+            if left_preferred == "T":
+                checked["preferred"] += 1
+            else:
+                # No plan left a T, so nothing may have changed.
+                checked["fell back"] += 1
+                self.assertEqual(plain, preferred, bag2)
+                self.assertEqual(left_plain, left_preferred)
+        self.assertTrue(checked, "no prefix solved -- nothing tested")
+
+    def test_the_default_is_the_piece_the_chain_needs(self) -> None:
+        self.assertEqual(build_opener_routes._PREFERRED_LANDING_HOLD, "T")

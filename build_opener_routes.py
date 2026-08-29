@@ -79,6 +79,7 @@ to end, and stranded their own residue even with hold ENABLED. See
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import functools
 import itertools
 import json
@@ -199,6 +200,11 @@ _PIECE_MIRROR = {"I": "I", "O": "O", "T": "T", "S": "Z", "Z": "S", "J": "L", "L"
 # for every state it is asked about, and the soft-drop sweep asks about tens of
 # thousands. Left alone it passes 2GB and the run dies. The cache buys nothing
 # across orderings anyway: the queue is part of its key.
+# The piece a completion prefers to leave in the buffer when it has a choice.
+# See _completion_targets: the landing hold decides the second PC's conversion
+# by 24 points and was previously whatever the solver returned first.
+_PREFERRED_LANDING_HOLD = "T"
+
 _CACHE_CLEAR_INTERVAL = 200
 
 # Re-exported from the package rather than restated here: the play path has to
@@ -572,11 +578,26 @@ def completion_start_board(
     )
 
 
+def completion_leftover(held: str, prefix: str, locks) -> str | None:
+    """The piece the completion does NOT place, which is the landing hold.
+
+    Five pieces are available -- the withheld one and the four of the bag-2
+    prefix -- and four are placed, so the fifth is what sits in the buffer when
+    the board goes empty. Counted as a multiset, because the withheld letter
+    can also appear in the prefix.
+    """
+    rest = list(
+        (Counter(held + prefix) - Counter(lock.piece for lock in locks)).elements()
+    )
+    return rest[0] if len(rest) == 1 else None
+
+
 def _completion_targets(
     start: Board,
     mask: int,
     prefix: str,
     held: str = _HELD_PIECE,
+    prefer_hold: str | None = _PREFERRED_LANDING_HOLD,
 ) -> tuple[tuple[PcTarget, ...] | None, bool]:
     """Solve one bag-2 prefix against the residue; return ``(targets, bridged)``.
 
@@ -584,6 +605,23 @@ def _completion_targets(
     lock on the Python board matches. That is the coordinate-bridge failure the
     whole design is afraid of, so it is counted and reported rather than folded
     into the coverage gap it would otherwise look like.
+
+    ``prefer_hold`` picks between plans that all clear. Which piece the
+    completion leaves behind is the board's hold when the opener lands, and the
+    second PC converts 39% against 15% on whether that piece -- plus the tail of
+    bag 2 -- includes a ``T``. It was never chosen: it fell out of taking the
+    solver's FIRST bridging plan, an arbitrary tiebreak on a 24-point lever.
+
+    **Coverage cannot move.** The preference only reorders plans that already
+    bridge, and falls back to the first when none leaves the wanted piece, so
+    the set of solved prefixes -- and therefore ``opener_pc_rate`` -- is
+    identical either way. ``PreferredLandingHoldTest`` pins that.
+
+    It buys less than it looks like it should. A ``T`` is among the five
+    available on 67.6% of prefixes, but a plan that LEAVES one exists on only
+    7.4% (measured over 272 solved prefixes) against 1.8% for the first plan:
+    the sixteen free cells of the PCO residue essentially always need the ``T``
+    placed. That is a fact about this residue, not about the preference.
     """
     result = solve_rust_pc_boundary(
         current=prefix[0],
@@ -604,6 +642,7 @@ def _completion_targets(
     )
     if not result.plans:
         return None, True
+    fallback = None
     for plan in result.plans:
         bridged = _replay_rust_locks(
             start,
@@ -612,9 +651,18 @@ def _completion_targets(
             handling=DEFAULT_HANDLING,
             include_soft_drop=True,
         )
-        if bridged is not None:
-            _final, locks = bridged
-            return tuple(target_from_lock(lock) for lock in locks), True
+        if bridged is None:
+            continue
+        _final, locks = bridged
+        targets = tuple(target_from_lock(lock) for lock in locks)
+        if prefer_hold is None:
+            return targets, True
+        if completion_leftover(held, prefix, locks) == prefer_hold:
+            return targets, True
+        if fallback is None:
+            fallback = targets
+    if fallback is not None:
+        return fallback, True
     return None, False
 
 
