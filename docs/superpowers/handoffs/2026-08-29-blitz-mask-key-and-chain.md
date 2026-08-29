@@ -473,6 +473,8 @@ Measured over 272 solved prefixes:
 `T`-availability from 37.5% to about 41% and the second-PC rate by roughly half
 a point in the restructured design. Real, free, and small.
 
+**The committed library is not regenerated here, so the anchor is untested against a regenerated one.** `opener_pc_rate` still measures `0.6199461451247166` because the data on disk is untouched; whether the preference preserves it *through a sweep* is checked by the sweep, not by this. `PreferredLandingHoldTest` argues it cannot move — the preference only reorders plans that already bridge — but the next person to regenerate should verify the anchor rather than assume it.
+
 **The committed library is not regenerated here.** Realising the 3.7 points
 means re-sweeping stage 2 — 5040 solves plus 30,240 route validations, about
 three and a half hours — for about +0.5 points. That is poor value on its own
@@ -536,3 +538,107 @@ hold on every ordering it covered. It is unreachable for one reason: the shape.
 **That makes step 3 — a residue chosen per leftover class — the only route to
 the `T` lever, not merely the most expensive one.** A shape with even
 checkerboard balance can spare its `T`.
+
+## Part 5 — step 3, measured: balanced shapes exist, and the lever is still weak
+
+Three questions were asked before any build. All three are answered and the
+answer is **do not build**.
+
+> **A correction first.** The question was posed about "twelve-cell residues".
+> Parity binds *stage 1*, which places **six** pieces into a **24-cell**
+> residue; the twelve-cell masks in the earlier screen are the chain's
+> intermediate, a different object. Everything below is about the 24-cell
+> opener residue.
+
+### Q1 — how many residues can spare their `T`? Abundant.
+
+Enumerated by **height profile**, not by unions of placements: a union walk
+revisits every mask through every order that reaches it and reached 28 million
+masks at four pieces of six, whereas a residue with no covered cells is exactly
+a column-height profile summing to 24.
+
+    flat 24-cell residues                    587,400
+    checkerboard balanced                    295,360   (50.3%)
+    and T-free tileable by SOME multiset     118,702
+    PCO standard / mirrored                  imbalance -2 / +2, zero T-free tilings
+
+But the generator needs **one of each** of the six non-`T` pieces, not any
+`T`-free multiset, and that is far stricter: of the top six by multiset freedom
+only the **4x6 solid block** admits a one-of-each tiling, and it admits exactly
+**2** — the same count the PCO shape has for each piece it *can* spare.
+
+A duality worth carrying: **an unbalanced residue can withhold only non-`T`
+pieces; a balanced one can withhold only the `T`.** Withholding a non-`T` piece
+leaves a six-set containing exactly one `T`, which is odd, which a balanced
+region refuses. Confirmed empirically — stage 1 withholding `I` on the balanced
+block is 0/250.
+
+### Q2 — the ceiling on a balanced shape
+
+Measured on the 4x6 block (mask `67711859775`):
+
+| | 4x6 block | PCO |
+|---|---|---|
+| stage 2 with a `T` in hold | **89.0%** (178/200) | 87.5% |
+| stage 2 with an `I` in hold | 47.0% | 85.4% |
+| stage 1 withholding `T` | **22.4%** (56/250) | impossible |
+| stage 1 withholding `I` | 0% (parity) | 37.5% |
+
+Stage 2 on a balanced shape holding a `T` is the **best conversion measured on
+this project** — better than the `I`'s 85.4%. The shape is not the problem.
+
+**The problem is that a withheld `T` usually does not survive stage 2.** The
+completion places four of `{T} ∪ bag2[0:4]`, and the `T` is left only if it
+never swaps:
+
+    first plan keeps the T:  9/55 = 0.164
+    SOME plan keeps the T:  17/55 = 0.309   (SE +-6.2)
+
+So a balanced-shape landing has a `T` available on `3/7 + (4/7 × 0.309)` =
+**60.5%** of landings, against 37.5% today — not the 100% the framing suggests.
+
+Feeding that through the measured second-PC table (39.0% with a `T`, 15.2%
+without):
+
+| balanced combinations commit on | `T` availability | second PC (of landings) |
+|---|---|---|
+| today | 37.5% | 24.1% |
+| 22% of orderings | 42.7% | 25.4% (**+1.2**) |
+| 35% | 45.6% | 26.0% (**+1.9**) |
+| 50% | 49.0% | 26.9% (**+2.7**) |
+
+**The 24-point conditional gap buys one to three points of marginal rate**,
+because moving the *mix* by eight points is not the same as moving the
+*condition*. That is the whole result.
+
+### Q3 — what the opener would cost
+
+Only the `T` is withholdable on a balanced shape, so such a shape yields **one
+combination per mirror, not three**. Two ways to use it:
+
+- **Replace PCO.** Two combinations at 22.4% stage-1 each, times 89% stage 2,
+  is an opener around **34%** against today's **62%**. A much worse bot, for
+  +2 points of chain. Rejected outright — exactly the failure you named.
+- **Add alongside.** Value order is by stage-2 rate and 89.0% > 85.4%, so a
+  balanced combination would sort **first** and commit wherever it can. On the
+  orderings it covers, conversion rises from a mix of 85.4/68.7/46.2 to 89.0,
+  so **`opener_pc_rate` would go up** — and it moves the anchor, which is the
+  reason it needs a decision rather than a commit.
+
+That second option is worth more as an **opener** change than as a chain
+change: +1 to +3 points of second PC, against a plausible several points of
+opener rate. The overlap with the existing combinations is unmeasured, so the
+opener gain is a projection and not a number I will quote.
+
+### Verdict
+
+The PCO shape is a **local optimum with a parity ceiling on chaining**, and the
+escape from that ceiling is real but narrow: balanced shapes are abundant,
+one-of-each-tileable ones are rare, the best of them converts better than
+anything we have, and the `T` it withholds survives to the landing under a
+third of the time. Nothing here justifies a library.
+
+What it does justify, if anything, is a **cheap opener experiment**: sweep the
+4x6 block as a seventh and eighth combination, placed first in value order, and
+see what `opener_pc_rate` does. That is a stage-1 and stage-2 sweep, three to
+four hours, and its payoff is opener rate rather than chaining.
