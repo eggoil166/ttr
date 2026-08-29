@@ -153,7 +153,7 @@ generator spot-checks it anyway, against boards whose unread slots differ.
 | default path inert | **fingerprinted**: `probe_default_regression.py` at HEAD vs the same run with `patterns.py` and `recovery.py` reverted to `b3ec8f5` is identical on all three baseline seeds, field for field — score, level, pieces, frames, PC count, streak, per-source lock histogram |
 | value-ordering tests | pass (1904 contested orderings; reversed library still flips) |
 | cross-hold aliasing check | passes |
-| full suite | **426 tests, 1 failure + 1 error, both pre-existing** and identical to the baseline run |
+| full suite | **471 tests, 1 failure + 1 error, both pre-existing** and identical to the baseline run |
 
 ## Part 2 — the chain
 
@@ -301,3 +301,44 @@ The chain lands at **bag phase 1** — ten placements advance the phase by three
 phase as a parameter for exactly this reason and each run is another four
 hours. At a 1.7% chain rate that is not yet worth running; at a better residue
 it would be.
+
+## What is in this branch
+
+**Play path** — three code changes, all additive and all optional-by-default:
+
+| file | change |
+|---|---|
+| `patterns.py` | `PcRoute.start_mask`, `PcRoute.preview_depth`, `route_board_mask`, the prefix index, `routes_for_board` filtering |
+| `recovery.py` | three lines: look up by board; skip the all-clear replay for a mask-keyed candidate |
+| `opener_routes.py` | `load_chained_route_libraries` — opener and chain in the two slots the runtime has |
+
+**Generators**
+
+- `backfill_route_masks.py` — masks for the committed opener libraries, by
+  arithmetic, no solver.
+- `build_chain_routes.py` — the three chain stages. `--landing-phases` takes a
+  list; `--bag-limit` / `--smoke` write to `.smoke.json` and never touch the
+  committed paths.
+
+**Data** — `pco_chain_bridge_routes.json` (0.7 MB),
+`pco_chain_finish_routes.json` (4.4 MB), `pco_chain_coverage.json`.
+
+**Tests** — `tests/test_blitz_chain_routes.py` (36) and eight new classes in
+`tests/test_blitz_opener_routes.py`. Suite: **471 tests, 1 failure + 1 error,
+both pre-existing** (the sonic-tuck score assertion, `textual` missing).
+
+## Things that cost me time
+
+- **`residue_board` returns a shared `Board`.** It ends at a `LegalLock` from
+  `cached_legal_locks`, and that cache hands out the *same object* every call,
+  so a test that writes into the result of a second call corrupts the first
+  one's fixture. Clone before mutating.
+- **A float comparison needs the right summation order.** `opener_pc_rate`
+  summed over 4292 orderings is `0.61994614512475`; summed per combination in
+  the coverage file's order it is `0.6199461451247166`. Same quantity, two
+  floats. The exact value is `218717/352800`.
+- **The harness truncates long heredocs** and turns `\n` inside a command into
+  a real newline. Write long files in chunks, and build newlines with
+  `bytes([10])` rather than an escape.
+- **`PYTHONPATH` separator on Windows is `;`.** A `:` gives
+  `ModuleNotFoundError: No module named 'ttr'` from `scratch/`.
