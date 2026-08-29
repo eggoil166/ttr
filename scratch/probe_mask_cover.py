@@ -63,8 +63,17 @@ def opener_landing(rng, setups, completions):
 
 
 def reachable_prefixes(board, residue_mask):
-    """Twelve-cell masks three no-clear placements reach inside the residue."""
-    frontier = {0: board}
+    """Twelve-cell masks three no-clear placements reach inside the residue.
+
+    Deduplicated on ``(mask, hold)`` and not on the mask alone. Two ways of
+    reaching the same twelve cells leave DIFFERENT pieces in the buffer, and
+    the buffer is one of the four pieces the next stage has; collapsing them
+    keeps an arbitrary one and the setup search then runs against a hand it was
+    never dealt. Silent, and it reads as "no setup exists" -- which is exactly
+    the hold-provenance trap the chaining investigation documented for
+    ``lock_history``.
+    """
+    frontier = {(0, board.hold): board}
     for _ in range(_STAGE_LOCKS):
         following = {}
         for state in frontier.values():
@@ -76,9 +85,9 @@ def reachable_prefixes(board, residue_mask):
                 mask = _bottom_region_mask(lock.board, REGION)
                 if mask is None or mask & ~residue_mask:
                     continue
-                following.setdefault(mask, lock.board)
+                following.setdefault((mask, lock.board.hold), lock.board)
         frontier = following
-    return frontier
+    return {key[0]: value for key, value in following.items()}, following
 
 
 def main():
@@ -112,7 +121,8 @@ def main():
         hit = False
         for name, cells in shapes.items():
             residue_mask = cells_to_mask(cells)
-            for mask, bridged in reachable_prefixes(landing, residue_mask).items():
+            _by_mask, states = reachable_prefixes(landing, residue_mask)
+            for (mask, _hold), bridged in states.items():
                 rest = frozenset(
                     cell for cell in cells
                     if not mask >> (cell[0] * 10 + cell[1]) & 1
