@@ -134,3 +134,79 @@ generator spot-checks it anyway, against boards whose unread slots differ.
 | value-ordering tests | pass (1904 contested orderings; reversed library still flips) |
 | cross-hold aliasing check | passes |
 | full suite | **426 tests, 1 failure + 1 error, both pre-existing** and identical to the baseline run |
+
+## Part 2 — the chain
+
+### The structure, and why it is this one
+
+The opener lands on an empty board at **bag phase 5** with a piece in hold, on
+every completion it makes. From there a four-line PC is ten placements and the
+pieces are not all visible at once, so the chain is staged — the same way the
+opener is, and for the same reason.
+
+It rebuilds **the opener's own residue**. Nothing else was worth building:
+
+- the four-lock completion for that residue is already solved for 85.4% of
+  piece orderings withholding the `I`, and the committed routes for it clear at
+  bag phase 4 exactly as they do at phase 1;
+- so the chain's third stage is a **re-keying** of the opener's completion
+  library, and no solver runs for it at all.
+
+The residue is two disconnected parts — a staircase and a 4×3 rectangle, three
+empty columns apart, so no tetromino can span them. That is what makes 3 + 3
+the natural split: one stage fills one part. The parts are found by connected
+component rather than hardcoded, and the tiling counts multiply out
+(9 × 23 = 207), which is the arithmetic checking that the parts really are
+independent.
+
+    landing              phase 5, empty, hold H, current bag2[4]
+      bridge    3 locks    {H, bag2[4:7]}      -> half the residue
+    boundary 1           phase 1, current bag3[0], a full fresh bag in view
+      setup     3 locks    {H', bag3[0:3]}     -> the whole residue
+    boundary 2           phase 4, current bag3[3]
+      completion 4 locks   {H'', bag3[3:7]}    -> empty
+
+Every stage reads only pieces visible when it commits, and declares how much of
+the preview it reads, so each library is keyed on ~1470 prefixes rather than on
+308,700 five-deep previews.
+
+### Three things checked before being relied on
+
+**The completion is phase-independent.** A completion route's targets are
+absolute landings, so what it needs is the residue, the held piece and the next
+four pieces — not the bag phase, which only ever entered through the solver's
+belief about unseen pieces, and at four locks from five seen ones there are
+none. Sixteen sampled committed routes clear at phase 4 exactly as at phase 1,
+and all 48 probes with the last two preview slots randomised still cleared.
+
+**Repeats matter, and the opener's tiler cannot express them.** The opener's
+six pieces are a bag minus one, so one of each, and `enumerate_tilings` returns
+a `Pattern` — a dict keyed by piece — which silently collapses a letter used
+twice. The chain's six come from the tail of one bag and the head of the next
+with a hold buffer on each side, so a letter can repeat: the 4×3 rectangle is
+three vertical `I`s, which the opener's tiler returns nothing for.
+
+**The runtime hands off twice, unmutated.**
+
+    landing hold=I tail=IJT mirrored half=963080225536 held=S
+      10 decisions ['pc-route'] empty=True
+      funnel: {'route_commit': 3, 'route_pieces': 10}
+
+Stage 2 firing a *second* time, on a board the first stage-2 route left, is the
+thing nothing could express before the mask key. The prior investigation could
+only show it by mutating `require_all_clear` away; it now happens against the
+shipped runtime.
+
+### One fix worth naming
+
+The setup stage chooses which of its four pieces to leave behind, and that
+piece becomes the completion's hold. Requiring it to be one of the four letters
+the opener withheld (`I`, `Z`, `S`, `O`) threw away every setup that could only
+leave a `J`, `L` or `T` — but **a completion that never swaps is a completion
+for any hold**, and 479 of the 3364 distinct ones qualify, so those setups had
+partial cover all along. A preference over all seven, keyed letters first,
+finds strictly more: 11 of 42 sampled keys against 5, with all 5 of the
+keyed-hold solutions still found and still keyed.
+
+That is the difference between "prefer an `I`" and "refuse a `J`", and it more
+than doubled the setup stage.
