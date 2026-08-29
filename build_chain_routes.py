@@ -599,6 +599,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     setups: list[PcRoute] = []
     coverage: dict = {"schema": "ttr.blitz.pc_chain_coverage.v1",
                       "bag_limit": args.bag_limit, "stages": {}}
+    # Completions first, and not for tidiness: it is the cheapest stage and the
+    # only one that can fail for a reason the sweeps cannot -- a re-keyed route
+    # that does not clear at bag phase 4 means the phase-independence argument
+    # is wrong, and finding that out after three hours of sweeping would be
+    # three hours wasted.
+    completions, completion_coverage = derive_completions()
     for shape, pattern in (("standard", STANDARD_PCO_HOLD_I),
                            ("mirrored", MIRRORED_PCO_HOLD_I)):
         residue = region_cells(pattern)
@@ -618,7 +624,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             "bridge": bridge_coverage,
             "setup": setup_coverage,
         }
-    completions, completion_coverage = derive_completions()
     coverage["completion"] = completion_coverage
     coverage["bridge_routes"] = len(bridges)
     coverage["setup_routes"] = len(setups)
