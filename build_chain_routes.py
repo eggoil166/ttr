@@ -87,10 +87,6 @@ _LANDING_PHASE = 5
 # placements, forty cells, four lines.
 _STAGE_LOCKS = 3
 
-
-def boundary_phases(landing: int) -> tuple[int, int]:
-    """The bag phases the two handoffs fall on, for a chain from ``landing``."""
-    return (landing + _STAGE_LOCKS) % 7, (landing + 2 * _STAGE_LOCKS) % 7
 # A bridge reads the current piece and two preview slots; a setup the same; a
 # completion the current piece and three. Declared on the route so the library
 # keys on the prefix instead of on all five slots.
@@ -116,6 +112,11 @@ BRIDGE_PATH = Path("data/blitz/pco_chain_bridge_routes.json")
 FINISH_PATH = Path("data/blitz/pco_chain_finish_routes.json")
 COVERAGE_PATH = Path("data/blitz/pco_chain_coverage.json")
 _SMOKE_SUFFIX = ".smoke.json"
+
+
+def boundary_phases(landing: int) -> tuple[int, int]:
+    """The bag phases the two handoffs fall on, for a chain from ``landing``."""
+    return (landing + _STAGE_LOCKS) % 7, (landing + 2 * _STAGE_LOCKS) % 7
 
 
 def region_cells(pattern) -> frozenset:
