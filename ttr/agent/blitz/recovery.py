@@ -613,23 +613,37 @@ def _commit_library_route(
     is reported back rather than charged, and each caller names its own field.
 
     ``require_all_clear`` additionally demands that a candidate replay all the
-    way to an empty board before it is committed. Stage 2 needs it because
-    nothing else pins board identity: ``PcRoute`` carries no board key and
-    ``routes_for_observation`` matches on the queue alone, so a board that
-    merely shares an observation with the residue reaches a route built for a
-    different board -- and since committing validates only ``targets[0]``, it
-    would place a piece or two and then bail. A candidate it rejects is charged
-    to ``route_miss_unresolvable``, the same counter a stage-1 route that will
-    not resolve gets: both say the library had something keyed here and it does
-    not run. Stage 1 must NOT use the check -- a setup route is six of the
-    opener's ten pieces and leaves a residue by design.
+    way to an empty board before it is committed -- but only for a candidate
+    that carries no ``start_mask``. Stage 2 needed it when ``PcRoute`` had no
+    board key: ``routes_for_observation`` matches on the queue alone, so a
+    board that merely shares an observation with the residue reached a route
+    built for a different board, and since committing validates only
+    ``targets[0]`` it would place a piece or two and then bail. A mask-keyed
+    route has already been matched on the board's own cells by
+    ``routes_for_board``, so replaying it to empty would re-establish something
+    already known, at the cost of a board per candidate per lookup.
+
+    The narrower rule is also the more correct one. "Replays to empty" is a
+    proxy for "is the route for this board", and the proxy is wrong in one
+    direction that matters: a route that is *not* supposed to empty the board
+    on its own -- an intermediate stage -- fails it while being exactly the
+    right route. Identity by mask admits those; identity by all-clear cannot.
+
+    A candidate the check rejects is charged to ``route_miss_unresolvable``,
+    the same counter a stage-1 route that will not resolve gets: both say the
+    library had something keyed here and it does not run. Stage 1 must NOT use
+    the check -- a setup route is six of the opener's ten pieces and leaves a
+    residue by design.
 
     Returns ``(emitted, coverage_gap)``. ``emitted`` is the committed route's
     first lock or ``None``; ``coverage_gap`` is True only when the library held
     nothing at all for this observation. ``state`` is left clean either way, so
     the caller can fall through to its own search.
     """
-    candidates = library.routes_for_observation(_route_observation(board))
+    # By board, not by observation: the queue key cannot tell two residues
+    # apart, and the mask can. Routes with no mask are returned regardless, so
+    # a library that predates the field selects exactly as it used to.
+    candidates = library.routes_for_board(board)
     # Drop the malformed ones. An unkeyed route is filed under
     # PcTransitionLibrary._unkeyed and returned for EVERY lookup, so committing
     # one would run a route against boards it was never built for; a generated
@@ -659,7 +673,8 @@ def _commit_library_route(
         (
             candidate
             for candidate in keyed
-            if route_reaches_empty(
+            if candidate.start_mask is not None
+            or route_reaches_empty(
                 board,
                 candidate,
                 allow_hold=config.allow_hold,

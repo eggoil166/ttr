@@ -100,6 +100,7 @@ from ttr.agent.blitz.patterns import (
     PcRoute,
     PcTarget,
     _route_observation,
+    route_board_mask,
     save_pc_routes_json,
 )
 from ttr.agent.blitz.route_exec import (
@@ -475,6 +476,11 @@ def build_setup_route(
         name=f"{name}-{bag_order}",
         targets=targets,
         start_observation=observation,
+        # Empty, always: a setup route starts the game. Recorded rather than
+        # left None so the route selects on the board as well as the queue --
+        # None means "any board", which is right for a legacy route and wrong
+        # for one this generator produced.
+        start_mask=route_board_mask(board),
     )
     # A route with no start observation is filed under PcTransitionLibrary's
     # ``_unkeyed`` bucket and returned for every lookup, so it would be
@@ -666,6 +672,9 @@ def build_completion_routes(
             name=f"{name}-{bag2}",
             targets=targets,
             start_observation=_route_observation(start),
+            # The residue's own cells. This is what separates the two mirrors,
+            # which share every field of the observation and differ only here.
+            start_mask=mask,
         )
         if route.start_observation is None:
             raise RouteValidationError(f"unkeyed completion route for {bag2!r}")

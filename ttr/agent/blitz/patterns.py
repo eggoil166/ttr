@@ -46,6 +46,21 @@ class PcRoute:
     name: str
     targets: tuple[PcTarget, ...]
     start_observation: PcRouteObservation | None = None
+    # The board this route was built for, as ``route_board_mask`` reads it.
+    #
+    # ``start_observation`` alone cannot identify a board: it comes from
+    # ``_route_observation``, which reads the queue and never the grid, so two
+    # residues that differ only in their cells -- the two PCO mirrors, most
+    # obviously -- share a key and every lookup returns both. Until this field
+    # existed the only thing separating them was replaying each candidate to an
+    # empty board at commit time, which is both O(candidates) boards per lookup
+    # and, being a proxy, wrong for any route that is not supposed to empty the
+    # board by itself.
+    #
+    # Optional, and None means "matches any board", which is exactly how every
+    # route behaved before the field existed. A library that has not been
+    # backfilled therefore selects exactly as it used to.
+    start_mask: int | None = None
 
 
 @dataclass(frozen=True)
@@ -146,7 +161,29 @@ class PcTransitionLibrary:
         return self._indexed.get(transition_key(observation), ()) + self._unkeyed
 
     def routes_for_board(self, board: Board) -> tuple[PcRoute, ...]:
-        return self.routes_for_observation(_route_observation(board))
+        """Candidates for ``board``: keyed by the queue, then filtered by cells.
+
+        The queue key alone is ambiguous by construction --
+        ``_route_observation`` never reads the grid -- so this narrows the
+        result to routes whose ``start_mask`` is the board's own. A route with
+        no mask is kept, because None means "any board" and that is how every
+        route behaved before the field existed; a library that has not been
+        backfilled therefore selects here exactly as ``routes_for_observation``
+        does.
+
+        This is what lets a caller stop replaying every candidate to an empty
+        board to find out which one it is for. It is also strictly stronger
+        than that replay: replaying identifies "a route that happens to clear
+        this board", while the mask identifies "the route built for this
+        board", and only the second is meaningful for a route that is not
+        supposed to clear anything on its own.
+        """
+        candidates = self.routes_for_observation(_route_observation(board))
+        mask = route_board_mask(board)
+        return tuple(
+            route for route in candidates
+            if route.start_mask is None or route.start_mask == mask
+        )
 
     def family_routes_for_observation(
         self,
@@ -282,11 +319,17 @@ def pc_target_from_data(data: object) -> PcTarget:
 
 
 def pc_route_to_data(route: PcRoute) -> dict[str, Any]:
-    return {
+    data: dict[str, Any] = {
         "name": route.name,
         "start_observation": pc_route_observation_to_data(route.start_observation),
         "targets": [pc_target_to_data(target) for target in route.targets],
     }
+    # Omitted when absent, like the optional target fields: a route with no
+    # mask means "any board", and writing that as an explicit null would cost
+    # bytes to say what the default already says.
+    if route.start_mask is not None:
+        data["start_mask"] = route.start_mask
+    return data
 
 
 def pc_route_from_data(data: object) -> PcRoute:
@@ -299,6 +342,9 @@ def pc_route_from_data(data: object) -> PcRoute:
         name=str(data["name"]),
         targets=tuple(pc_target_from_data(target) for target in targets),
         start_observation=pc_route_observation_from_data(data.get("start_observation")),
+        start_mask=(
+            None if data.get("start_mask") is None else int(data["start_mask"])
+        ),
     )
 
 
@@ -652,6 +698,37 @@ MIRRORED_PCO_HOLD_I: Pattern = {
     "O": _mirror(STANDARD_PCO_HOLD_I["O"]),
     "L": _mirror(STANDARD_PCO_HOLD_I["J"]),
 }
+
+
+PC_REGION_LINES = 4
+
+
+def route_board_mask(board: Board, region_lines: int = PC_REGION_LINES) -> int | None:
+    """Occupied cells of the bottom ``region_lines`` rows, or None.
+
+    None when anything sits above the region, which for a PC route means the
+    board is a stack rather than a residue and no route was ever built for it.
+
+    Bit ``local_row * BOARD_COLS + col``, counting local rows down from the top
+    of the region -- the same layout ``rust_core._bottom_region_mask`` uses and
+    the same numbers ``pco_route_coverage.json`` records, so an offline residue
+    mask and an online one are directly comparable. Restated here rather than
+    imported because ``patterns`` is on the play path and must not depend on
+    the Rust bridge to look at its own board.
+    """
+    if region_lines <= 0 or region_lines > BOARD_ROWS:
+        return None
+    start_row = BOARD_ROWS - region_lines
+    for row in range(start_row):
+        if any(board.grid[row]):
+            return None
+    mask = 0
+    for row in range(start_row, BOARD_ROWS):
+        local_row = row - start_row
+        for col in range(BOARD_COLS):
+            if board.grid[row][col]:
+                mask |= 1 << (local_row * BOARD_COLS + col)
+    return mask
 
 
 def _route_observation(board: Board) -> PcRouteObservation:
