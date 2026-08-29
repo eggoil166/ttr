@@ -69,15 +69,28 @@ from ttr.agent.input_planner import cached_legal_locks, clear_legal_locks_cache
 from ttr.board import BOARD_COLS, BOARD_ROWS, Board
 from ttr.cli import _board_from_blitz_rust_boundary
 
+
 _PIECES = "IJLOSTZ"
 _REGION_TOP = BOARD_ROWS - PC_REGION_LINES
-# The landing the opener leaves, and the two boundaries the chain hands off at.
+# The landing the opener leaves. The two boundaries follow from it and from the
+# stage lengths, because a placement advances the bag phase by one: three locks
+# to the first boundary, six to the second.
+#
+# A phase is a PARAMETER and not a constant because the chain lands where it
+# can be run again. Ten placements advance the phase by 3, so a chain from
+# phase 5 lands on phase 1, one from phase 1 lands on 4, and the orbit
+# 5 -> 1 -> 4 -> 0 -> 3 -> 6 -> 2 -> 5 closes after seven -- which is the
+# "seven four-line PCs return to their own phase" law, made useful. Sweeping
+# every phase in that orbit is an unbounded chain and costs one more run each.
 _LANDING_PHASE = 5
-_BOUNDARY_ONE_PHASE = 1
-_BOUNDARY_TWO_PHASE = 4
 # Three locks each for the bridge and the setup, four for the completion: ten
 # placements, forty cells, four lines.
 _STAGE_LOCKS = 3
+
+
+def boundary_phases(landing: int) -> tuple[int, int]:
+    """The bag phases the two handoffs fall on, for a chain from ``landing``."""
+    return (landing + _STAGE_LOCKS) % 7, (landing + 2 * _STAGE_LOCKS) % 7
 # A bridge reads the current piece and two preview slots; a setup the same; a
 # completion the current piece and three. Declared on the route so the library
 # keys on the prefix instead of on all five slots.
@@ -327,7 +340,9 @@ def _tails(limit: int | None) -> tuple[tuple[str, ...], ...]:
     return out[:limit] if limit else out
 
 
-def sweep_bridges(shape: str, residue: frozenset, limit: int | None) -> tuple:
+def sweep_bridges(
+    shape: str, residue: frozenset, limit: int | None, landing: int
+) -> tuple:
     """One bridge per (landing hold, bag-2 tail) that can reach a half.
 
     The landing is an empty board, so the bridge starts from mask 0 and the
@@ -354,11 +369,11 @@ def sweep_bridges(shape: str, residue: frozenset, limit: int | None) -> tuple:
             clear_legal_locks_cache()
             print(f"  bridge {shape}: {index + 1}/{len(keys)} keys, "
                   f"{len(routes)} routes, {time.time() - started:.0f}s", flush=True)
-        board = _stage_board(tail[0], hold, "".join(tail[1:]), _LANDING_PHASE, 0)
+        board = _stage_board(tail[0], hold, "".join(tail[1:]), landing, 0)
         for half in ordered:
             found = build_stage_route(
                 board, half, tilings[half], filled=frozenset(),
-                name=f"chain-bridge-{shape}-{hold}{''.join(tail)}-"
+                name=f"chain-bridge-{shape}{landing}-{hold}{''.join(tail)}-"
                      f"{cells_to_mask(half)}",
             )
             if found is None:
@@ -386,7 +401,8 @@ def sweep_bridges(shape: str, residue: frozenset, limit: int | None) -> tuple:
 
 
 def sweep_setups(
-    shape: str, residue: frozenset, reached: Counter, limit: int | None
+    shape: str, residue: frozenset, reached: Counter, limit: int | None,
+    boundary: int,
 ) -> tuple:
     """One setup per (half the bridge left, hold it left, bag-3 head).
 
@@ -413,12 +429,11 @@ def sweep_setups(
             print(f"  setup {shape}: {index + 1}/{len(keys)} keys, "
                   f"{len(routes)} routes, {time.time() - started:.0f}s", flush=True)
         rest = residue - halves[mask]
-        board = _stage_board(head[0], hold, "".join(head[1:]),
-                             _BOUNDARY_ONE_PHASE, mask)
+        board = _stage_board(head[0], hold, "".join(head[1:]), boundary, mask)
         found = build_stage_route(
             board, rest, multiset_tilings(rest, _STAGE_LOCKS),
             filled=halves[mask],
-            name=f"chain-setup-{shape}-{mask}-{hold}{''.join(head)}",
+            name=f"chain-setup-{shape}{boundary}-{mask}-{hold}{''.join(head)}",
             require_hold=_COMPLETION_HOLDS,
         )
         if found is None:
@@ -438,31 +453,31 @@ def sweep_setups(
     return tuple(routes), coverage
 
 
-def _emit_completion(route, observation, head, held, probes):
+def _emit_completion(route, observation, head, held, probes, boundary):
     """One chain completion route, replay-validated at bag phase 4."""
     chain = PcRoute(
-        name=f"chain-completion-{route.start_mask}-{held}"
+        name=f"chain-completion-{boundary}-{route.start_mask}-{held}"
              f"-{observation.current}{''.join(head)}",
         targets=route.targets,
         start_observation=PcRouteObservation(
             current=observation.current,
             hold=held,
             preview=observation.preview,
-            next_queue_bag_index=_BOUNDARY_TWO_PHASE,
+            next_queue_bag_index=boundary,
         ),
         start_mask=route.start_mask,
         preview_depth=_COMPLETION_PREVIEW_DEPTH,
     )
     for tail in probes:
         probe = _stage_board(observation.current, held, "".join(head) + tail,
-                             _BOUNDARY_TWO_PHASE, route.start_mask)
+                             boundary, route.start_mask)
         landed = replay_route(probe, chain)
         if landed is None or not board_is_empty(landed):
             return None
     return chain
 
 
-def derive_completions() -> tuple:
+def derive_completions(boundary: int) -> tuple:
     """The opener's completion library, re-keyed at the chain's boundary.
 
     No solver runs. A completion route's targets are absolute landings, so what
@@ -510,13 +525,15 @@ def derive_completions() -> tuple:
         # three thousand times.
         probes = ("ZTSOLJI",) if index % 20 else ("ZTSOLJI", "OOOOOOO")
         for held in (_PIECES if hold_free else (observation.hold,)):
-            chain = _emit_completion(route, observation, head, held, probes)
+            chain = _emit_completion(
+                route, observation, head, held, probes, boundary
+            )
             if chain is None:
                 # Only reachable for a re-keyed hold: the route's own hold is
                 # the board it was generated against and must clear.
                 if held == observation.hold:
                     raise RouteValidationError(
-                        f"{route.name} does not clear at bag phase 4"
+                        f"{route.name} does not clear at bag phase {boundary}"
                     )
                 rejected += 1
                 continue
@@ -587,59 +604,74 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bag-limit", type=int, default=None,
                         help="truncate the ordered-three key space, for a smoke run")
+    parser.add_argument("--landing-phases", default=str(_LANDING_PHASE),
+                        help="comma-separated bag phases to build a chain from; "
+                             "5,1,4,0,3,6,2 is the whole four-line orbit")
     parser.add_argument("--smoke", action="store_true",
                         help="write to .smoke.json instead of the committed paths")
     args = parser.parse_args(argv)
     smoke = args.smoke or args.bag_limit is not None
     bridge_path, finish_path, coverage_path = _paths(smoke)
+    landings = [int(value) for value in args.landing_phases.split(",")]
 
     started = time.time()
     bridges: list[PcRoute] = []
-    setups: list[PcRoute] = []
+    finishes: list[PcRoute] = []
     coverage: dict = {"schema": "ttr.blitz.pc_chain_coverage.v1",
-                      "bag_limit": args.bag_limit, "stages": {}}
-    # Completions first, and not for tidiness: it is the cheapest stage and the
-    # only one that can fail for a reason the sweeps cannot -- a re-keyed route
-    # that does not clear at bag phase 4 means the phase-independence argument
-    # is wrong, and finding that out after three hours of sweeping would be
-    # three hours wasted.
-    completions, completion_coverage = derive_completions()
-    for shape, pattern in (("standard", STANDARD_PCO_HOLD_I),
-                           ("mirrored", MIRRORED_PCO_HOLD_I)):
-        residue = region_cells(pattern)
-        print(f"{shape}: residue mask {cells_to_mask(residue)}", flush=True)
-        shape_bridges, reached, bridge_coverage = sweep_bridges(
-            shape, residue, args.bag_limit
-        )
-        shape_setups, setup_coverage = sweep_setups(
-            shape, residue, reached, args.bag_limit
-        )
-        shape_bridges, bridge_order = value_order_bridges(shape_bridges, shape_setups)
-        bridge_coverage["value_order"] = bridge_order
-        bridges.extend(shape_bridges)
-        setups.extend(shape_setups)
-        coverage["stages"][shape] = {
-            "residue_mask": cells_to_mask(residue),
-            "bridge": bridge_coverage,
-            "setup": setup_coverage,
-        }
-    coverage["completion"] = completion_coverage
+                      "bag_limit": args.bag_limit,
+                      "landing_phases": landings,
+                      "stages": {}}
+    for landing in landings:
+        boundary_one, boundary_two = boundary_phases(landing)
+        print(f"landing phase {landing} -> boundaries {boundary_one}, "
+              f"{boundary_two}", flush=True)
+        # Completions first, and not for tidiness: it is the cheapest stage and
+        # the only one that can fail for a reason the sweeps cannot -- a
+        # re-keyed route that does not clear at the second boundary means the
+        # phase-independence argument is wrong, and finding that out after
+        # three hours of sweeping would be three hours wasted.
+        completions, completion_coverage = derive_completions(boundary_two)
+        finishes.extend(completions)
+        for shape, pattern in (("standard", STANDARD_PCO_HOLD_I),
+                               ("mirrored", MIRRORED_PCO_HOLD_I)):
+            residue = region_cells(pattern)
+            print(f"{shape}: residue mask {cells_to_mask(residue)}", flush=True)
+            shape_bridges, reached, bridge_coverage = sweep_bridges(
+                shape, residue, args.bag_limit, landing
+            )
+            shape_setups, setup_coverage = sweep_setups(
+                shape, residue, reached, args.bag_limit, boundary_one
+            )
+            shape_bridges, bridge_order = value_order_bridges(
+                shape_bridges, shape_setups
+            )
+            bridge_coverage["value_order"] = bridge_order
+            bridges.extend(shape_bridges)
+            # Setups before completions: a setup is consulted at the first
+            # boundary and a completion at the second, so they never contend,
+            # but keeping the file in stage order makes it readable.
+            finishes.extend(shape_setups)
+            coverage["stages"][f"{shape}@{landing}"] = {
+                "residue_mask": cells_to_mask(residue),
+                "boundaries": [boundary_one, boundary_two],
+                "bridge": bridge_coverage,
+                "setup": setup_coverage,
+            }
+        coverage["stages"][f"completion@{landing}"] = completion_coverage
     coverage["bridge_routes"] = len(bridges)
-    coverage["setup_routes"] = len(setups)
-    coverage["completion_routes"] = len(completions)
+    coverage["finish_routes"] = len(finishes)
     coverage["seconds"] = round(time.time() - started, 1)
 
-    # Stage 1 gets the bridges; stage 2 gets the setups and the completions,
-    # in that order. Both are consulted through the same lookup the opener
-    # uses, and they never collide with it: a bridge keys at bag phase 5 with a
-    # hold, an opener setup at phase 1 with none; a chain setup keys at phase 1
-    # but against a residue mask no opener route carries, and a chain
-    # completion keys at phase 4, which nothing else uses at all.
+    # Stage 1 gets the bridges; stage 2 gets the setups and the completions.
+    # Both are consulted through the same lookup the opener uses and neither
+    # collides with it: a bridge keys at the landing phase with a hold and an
+    # opener setup at phase 1 with none; a chain setup keys against a residue
+    # mask no opener route carries; a chain completion keys at a bag phase
+    # nothing else uses.
     save_pc_routes_json(tuple(bridges), bridge_path)
-    save_pc_routes_json(tuple(setups) + completions, finish_path)
-    coverage_path.write_bytes(
-        (json.dumps(coverage, indent=2, sort_keys=True) + "\n").encode()
-    )
+    save_pc_routes_json(tuple(finishes), finish_path)
+    payload = json.dumps(coverage, indent=2, sort_keys=True)
+    coverage_path.write_bytes(payload.encode() + bytes([10]))
     print(json.dumps(coverage, indent=2, sort_keys=True))
     if smoke:
         print(f"TRUNCATED RUN -- wrote {bridge_path}, {finish_path}, "

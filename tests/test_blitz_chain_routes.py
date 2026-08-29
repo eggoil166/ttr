@@ -11,14 +11,13 @@ from __future__ import annotations
 import unittest
 
 from build_chain_routes import (
-    _BOUNDARY_ONE_PHASE,
-    _BOUNDARY_TWO_PHASE,
     _COMPLETION_HOLDS,
     _COMPLETION_PREVIEW_DEPTH,
     _LANDING_PHASE,
     _STAGE_LOCKS,
     _STAGE_PREVIEW_DEPTH,
     _stage_board,
+    boundary_phases,
     bridge_family,
     build_stage_route,
     cells_to_mask,
@@ -39,6 +38,7 @@ from ttr.agent.blitz.patterns import (
 from ttr.agent.blitz.route_exec import replay_route
 
 _RESIDUE = region_cells(STANDARD_PCO_HOLD_I)
+_BOUNDARY_ONE_PHASE, _BOUNDARY_TWO_PHASE = boundary_phases(_LANDING_PHASE)
 
 
 class ResidueSplitTest(unittest.TestCase):
