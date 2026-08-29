@@ -100,6 +100,7 @@ from ttr.agent.blitz.patterns import (
     Pattern,
     PcRoute,
     PcTarget,
+    _mirror,
     _route_observation,
     route_board_mask,
     save_pc_routes_json,
@@ -183,6 +184,8 @@ _COMPLETION_PREFIX = 4
 # worst combination a contested bag can offer went from 16.7 points (85.357
 # against 68.690) to 39.2 (85.357 against 46.190).
 _COMBINATIONS: tuple[tuple[str, str], ...] = (
+    ("block", "T"),
+    ("blockMirror", "T"),
     ("standard", "I"),
     ("mirrored", "I"),
     ("standardZ", "Z"),
@@ -195,6 +198,25 @@ _COMBINATIONS: tuple[tuple[str, str], ...] = (
 # predict the mirrored pattern's bag-1 coverage from the standard pattern's, as
 # an independent check on the second sweep.
 _PIECE_MIRROR = {"I": "I", "O": "O", "T": "T", "S": "Z", "Z": "S", "J": "L", "L": "J"}
+
+# A 4x6 solid block against the left wall, and its reflection. Unlike the PCO
+# residue this shape is checkerboard BALANCED, and that one fact inverts which
+# pieces it can withhold.
+#
+# A setup route never clears a line, so its six placements are six real
+# tetrominoes tiling the residue's 24 cells, and only the T is
+# checkerboard-unbalanced. An unbalanced residue therefore needs an ODD number
+# of Ts among the six -- one bag supplies one, so the T is always placed and can
+# never be withheld, which is why _COMBINATIONS never had a T entry. A BALANCED
+# residue needs an EVEN number, so it can withhold the T and cannot withhold
+# anything else: dropping a non-T piece leaves a six-set with exactly one T.
+#
+# Measured, which is why it is here: stage 2 holding a T on this shape converts
+# at 89.0% (178/200 sampled prefixes) against 85.36% for the PCO residue holding
+# an I -- the best conversion measured on this branch -- while stage 1
+# withholding a T reaches 22.4% of bag-1 orderings against the PCO
+# combinations' 37.5% each. It is added, never substituted: replacing PCO with
+# it would take the opener from 62% to about 34%.
 
 # cached_legal_locks retains a LegalLock list -- and a whole Board per lock --
 # for every state it is asked about, and the soft-drop sweep asks about tens of
@@ -850,14 +872,44 @@ def _sweep_setup_routes(
     return tuple(routes), tuple(covered), tuple(keyable), residue, stats
 
 
+_BLOCK_NAMES = ("block", "blockMirror")
+
+
+@functools.lru_cache(maxsize=None)
+def _block_pattern(name: str) -> Pattern:
+    """The 4x6 block shape, and its reflection, as a piece assignment.
+
+    Built here rather than written out: ``enumerate_tilings`` finds the two
+    one-of-each tilings the shape admits and the mirror is derived from the
+    first with the chiral letters swapped, the same construction
+    ``MIRRORED_PCO_HOLD_I`` uses. Two shapes that are stated separately can
+    drift; two that are derived cannot.
+    """
+    standard = enumerate_tilings(
+        frozenset(
+            (row, col)
+            for row in range(BOARD_ROWS - _REGION_LINES, BOARD_ROWS)
+            for col in range(6)
+        ),
+        "IJLOSZ",
+    )[0]
+    if name == "block":
+        return standard
+    return {
+        piece: _mirror(standard[_PIECE_MIRROR[piece]]) for piece in standard
+    }
+
+
 def combination_pattern(name: str) -> Pattern:
     """The residue shape a combination name refers to.
 
-    Names are ``<shape><withheld piece>`` with the ``I`` suffix left off, so
-    the two hold-``I`` combinations keep the names ``standard`` and
+    PCO names are ``<shape><withheld piece>`` with the ``I`` suffix left off,
+    so the two hold-``I`` combinations keep the names ``standard`` and
     ``mirrored`` the committed library already uses -- route names embed this,
     and ``_route_pattern_and_bag`` splits on it.
     """
+    if name in _BLOCK_NAMES:
+        return _block_pattern(name)
     return MIRRORED_PCO_HOLD_I if name.startswith("mirrored") else STANDARD_PCO_HOLD_I
 
 

@@ -1,0 +1,199 @@
+{
+  "schema": "ttr.blitz.pco_route_coverage.v1",
+  "bag1_limit": null,
+  "truncated": false,
+  "include_soft_drop": true,
+  "tilings": {
+    "standard": 2,
+    "mirrored": 2,
+    "standardZ": 2,
+    "mirroredS": 2,
+    "standardO": 2,
+    "mirroredO": 2
+  },
+  "combinations": [
+    [
+      "standard",
+      "I"
+    ],
+    [
+      "mirrored",
+      "I"
+    ],
+    [
+      "standardZ",
+      "Z"
+    ],
+    [
+      "mirroredS",
+      "S"
+    ],
+    [
+      "standardO",
+      "O"
+    ],
+    [
+      "mirroredO",
+      "O"
+    ]
+  ],
+  "stage1": {
+    "standard": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1890,
+      "rate": 0.375,
+      "orderings_keyable": 1890,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 970545045379,
+      "tilings": 2,
+      "held": "I",
+      "seconds": 2900.1,
+      "orderings_attributed": 1890
+    },
+    "mirrored": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1890,
+      "rate": 0.375,
+      "orderings_keyable": 1890,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 970603765511,
+      "tilings": 2,
+      "held": "I",
+      "seconds": 3107.7,
+      "orderings_attributed": 302
+    },
+    "standardZ": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1890,
+      "rate": 0.375,
+      "orderings_keyable": 1890,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 970545045379,
+      "tilings": 2,
+      "held": "Z",
+      "seconds": 3098.9,
+      "orderings_attributed": 898
+    },
+    "mirroredS": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1890,
+      "rate": 0.375,
+      "orderings_keyable": 1890,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 970603765511,
+      "tilings": 2,
+      "held": "S",
+      "seconds": 2903.9,
+      "orderings_attributed": 362
+    },
+    "standardO": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1890,
+      "rate": 0.375,
+      "orderings_keyable": 1890,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 970545045379,
+      "tilings": 2,
+      "held": "O",
+      "seconds": 3446.6,
+      "orderings_attributed": 768
+    },
+    "mirroredO": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1890,
+      "rate": 0.375,
+      "orderings_keyable": 1890,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 970603765511,
+      "tilings": 2,
+      "held": "O",
+      "seconds": 3742.1,
+      "orderings_attributed": 72
+    },
+    "combined": {
+      "orderings_tested": 5040,
+      "orderings_solved": 4292,
+      "rate": 0.8515873015873016,
+      "orderings_keyable": 4292,
+      "keyable_rate": 0.8515873015873016,
+      "hold_i_solved": 2192,
+      "standard_only": 302,
+      "mirrored_only": 302,
+      "both": 1588,
+      "mirrored_is_piece_swap_of_standard": true
+    }
+  },
+  "stage2": {
+    "standard": {
+      "orderings_tested": 5040,
+      "orderings_solved": 4302,
+      "orderings_rate": 0.8535714285714285,
+      "prefixes_tested": 840,
+      "prefixes_solved": 717,
+      "prefixes_rate": 0.8535714285714285,
+      "bridge_failures": 0,
+      "held": "I"
+    },
+    "mirrored": {
+      "orderings_tested": 5040,
+      "orderings_solved": 4302,
+      "orderings_rate": 0.8535714285714285,
+      "prefixes_tested": 840,
+      "prefixes_solved": 717,
+      "prefixes_rate": 0.8535714285714285,
+      "bridge_failures": 0,
+      "held": "I"
+    },
+    "standardZ": {
+      "orderings_tested": 5040,
+      "orderings_solved": 3462,
+      "orderings_rate": 0.6869047619047619,
+      "prefixes_tested": 840,
+      "prefixes_solved": 577,
+      "prefixes_rate": 0.6869047619047619,
+      "bridge_failures": 0,
+      "held": "Z"
+    },
+    "mirroredS": {
+      "orderings_tested": 5040,
+      "orderings_solved": 3462,
+      "orderings_rate": 0.6869047619047619,
+      "prefixes_tested": 840,
+      "prefixes_solved": 577,
+      "prefixes_rate": 0.6869047619047619,
+      "bridge_failures": 0,
+      "held": "S"
+    },
+    "standardO": {
+      "orderings_tested": 5040,
+      "orderings_solved": 2328,
+      "orderings_rate": 0.46190476190476193,
+      "prefixes_tested": 840,
+      "prefixes_solved": 388,
+      "prefixes_rate": 0.46190476190476193,
+      "bridge_failures": 0,
+      "held": "O"
+    },
+    "mirroredO": {
+      "orderings_tested": 5040,
+      "orderings_solved": 2328,
+      "orderings_rate": 0.46190476190476193,
+      "prefixes_tested": 840,
+      "prefixes_solved": 388,
+      "prefixes_rate": 0.46190476190476193,
+      "bridge_failures": 0,
+      "held": "O"
+    }
+  },
+  "opener_pc_rate": 0.6199461451247166,
+  "setup_routes": 11340,
+  "stage1_stranded_routes": 0,
+  "completion_routes": 20184,
+  "seconds": 29192.6
+}
