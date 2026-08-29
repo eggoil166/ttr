@@ -8,6 +8,39 @@
 > the chain and refuted the plan for building it. This is what was built once
 > the runtime change that plan asked for was authorised.
 
+## Chaining is closed — read this before reopening it
+
+**Do not build a chain library. Do not sweep further landing phases.** The
+negative result below is the deliverable and it should not have to be
+rediscovered.
+
+- **The PCO shape is a local optimum with a parity ceiling on chaining.** A
+  setup route never clears a line, so its six placements are six real
+  tetrominoes tiling the residue's 24 cells; only the `T` is
+  checkerboard-unbalanced; the PCO residue is unbalanced by two, so the six
+  need an **odd** number of `T`s and one bag supplies one. **The `T` is always
+  placed and can never be withheld** — which is why the second PC starts with a
+  `T` in hold on 3 of 240 landings, and the `T` is the piece it most wants.
+- **The duality:** an unbalanced residue can withhold only non-`T` pieces; a
+  balanced one can withhold **only** the `T`. The committed combination list
+  (`I`/`O`/`Z` standard, `I`/`O`/`S` mirrored) is not a design decision — it is
+  *exactly* the set of pieces the shape can spare.
+- **The escape is real but narrow.** Balanced residues are abundant (295,360 of
+  587,400 flat ones) but ones tileable by *one of each* of the six non-`T`
+  pieces are rare — of the top six by freedom, only the 4x6 block. Its stage 2
+  holding a `T` converts at 89.0%, the best on this branch. But a withheld `T`
+  survives stage 2 only 30.9% of the time.
+- **And the lever was never as long as it looked.** The `T` gap is 39.0%
+  against 15.2% — 24 points — but it is *conditional*. Moving the marginal
+  `T`-availability by eight points moves the second-PC rate by one to three.
+
+What shipped: a chain that completes on **1.67%** of bags, and the measurement
+that says the two losses (70.8% → 23.3% from forcing one residue, 23.3% → 2.5%
+from the connected-half split) are both ours rather than the engine's.
+
+The one thing this opened that *is* worth having is an **opener** change, not a
+chain one — see Part 6.
+
 ## Part 1 — the mask key
 
 ### What it is
