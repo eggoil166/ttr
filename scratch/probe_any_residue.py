@@ -71,7 +71,14 @@ def main():
         result = solve_rust_pc_boundary(
             current=observation.current,
             hold=observation.hold,
-            preview="".join(landing._queue[:6]),
+            # Ten deep, not six. A ten-lock plan needs eleven pieces and a
+            # six-deep preview shows eight, so the solver would infer the last
+            # three from the bag structure -- and infer an ORDER that is not
+            # the one on the board, whose plans then fail to replay. That reads
+            # as "no PC exists" when what happened is "no PC exists for the bag
+            # 3 the solver imagined". This asks the existence question, so it
+            # gets the queue that is actually there.
+            preview="".join(landing._queue[:10]),
             bag_index=observation.next_queue_bag_index,
             initial_mask=0, max_locks=10, max_lines=4,
             candidate_limit=candidates, max_states=states,

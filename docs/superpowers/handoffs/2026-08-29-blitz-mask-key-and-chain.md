@@ -342,3 +342,108 @@ both pre-existing** (the sonic-tuck score assertion, `textual` missing).
   `bytes([10])` rather than an escape.
 - **`PYTHONPATH` separator on Windows is `;`.** A `:` gives
   `ModuleNotFoundError: No module named 'ttr'` from `scratch/`.
+
+## Part 3 — the published 4+6 framing, checked
+
+The community tables describe the second PC as **four pieces left over from the
+opener plus six from bag 3**, one decision point, with the target shape keyed on
+*which* four are left. Checked against our own arithmetic and our own engine.
+
+### The framings agree about the pieces
+
+The opener places ten and lands with `pieces_dealt = 12`, so two of the twelve
+are unplaced: the held piece and the current one. What remains of bag 2 is
+`{landing hold} ∪ bag2[4:7]` — **four pieces, and exactly the set our bridge
+stage already draws from.** The published framing and ours describe the same
+pool.
+
+One difference worth recording: their four are four *distinct* bag-2 pieces,
+whereas our held piece can be the withheld bag-1 letter, so our leftover
+multiset can repeat (`IIJO` occurs). On 212 of 219 landings the hold was a
+bag-1 letter, not a bag-2 one.
+
+### They disagree about the split, and that is where our rate went
+
+Three structures, same engine, same opener, measured on real landings:
+
+| structure | landings | second PC |
+|---|---|---|
+| any residue, full knowledge (ceiling) | 24 | **70.8%** |
+| PCO residue forced, six-then-four, **any** intermediate | 120 | **23.3%** |
+| what we shipped: PCO residue, 3+3+4 through a **connected half** | 300 bags | **2.5%** |
+
+**48 of 54 successful builds straddled the two halves** — that is, 89% of the
+builds that exist are ones our chain library cannot express. The residue is not
+what costs the rate; the intermediate we forced on it is. The chain aims its
+first three placements at one connected component, and the components are four
+columns apart, so no tetromino spans them and no build that straddles is
+reachable.
+
+Ordering the two costs: forcing one residue instead of a per-leftover shape is
+70.8% → 23.3%, and the connected-half split is 23.3% → 2.5%. **The split is the
+larger factor and both are ours, not the engine's.**
+
+> The ceiling is a **lower** bound twice over: five of its seven misses returned
+> no plan at all at `candidate_limit=12, max_states=12000`, which is a budget,
+> not a proof; and only the plans the solver returned were replayed. It is also
+> 24 landings, so ±9 points. Read it as "our engine agrees with the published
+> tables' order of magnitude", not as a rate.
+>
+> One trap it cost me first: a ten-lock plan needs eleven pieces and a six-deep
+> preview shows eight, so the solver infers the last three from the bag
+> structure — and infers an *order* that is not the one on the board. Its plans
+> then fail to replay, which reads exactly like "no PC exists". Give it the
+> queue that is actually there.
+
+### The T lever is real, and we are working against it
+
+Our own numbers, split on whether a `T` is among the four leftovers:
+
+| | with a `T` | without |
+|---|---|---|
+| ceiling, any residue (24 landings) | **87.5%** | 62.5% |
+| PCO residue forced (120 landings) | **39.0%** | 15.2% |
+
+A 24–25 point gap in both, the same direction and roughly the magnitude the
+published tables report (99.76–100% against 80–95%). **Confirmed in our data.**
+
+And the opener is reducing the thing the chain most needs, in two ways:
+
+1. **It almost never holds a `T`.** 3 of 240 landings; the committed completion
+   library's own arithmetic says 744 of 20184 = **3.7%**, four times below
+   uniform. The completion places four of its five available pieces and the
+   leftover *is* the landing hold — and which piece that is was decided by
+   taking the solver's **first plan**. The `T` is among those five whenever it
+   sits in `bag2[0:4]`, which is 4/7 of the time.
+2. **Its stage-2 selection is mildly biased against leaving a `T` in the
+   tail**: `T ∈ bag2[4:7]` on 0.3625 of landings against 3/7 = 0.4286 for an
+   unconditioned bag, two standard errors low — because the bag-2 orderings the
+   completion converts are the ones that consume the `T` early.
+
+Net: a `T` is available on **37.5%** of landings, down from 48.9% under the
+four-combination library. The `O` pair made it worse.
+
+**The cheapest lever on this whole problem is free.** Have
+`build_completion_routes` prefer, among the plans that clear, one that leaves a
+`T` in hold. Same coverage, same keys, same `opener_pc_rate` — only a different
+piece in the buffer. Its ceiling is bounded by 4/7 (how often the `T` is even
+available to the completion) and its floor is today's 3.7%.
+
+Withholding a `T` in a new opener combination is the other half, and it is not
+free: it is a stage-1 sweep plus a held-`T` completion sweep, and it *moves*
+`opener_pc_rate`, so it needs authorisation before it is built.
+
+### What I would do next, in order
+
+1. **Free, and does not move the anchor:** make the completion generator prefer
+   a plan that leaves a `T`. Measure the landing-hold distribution before and
+   after; the chain rate follows from the table above.
+2. **The restructure:** replace "aim at a connected half" with "aim at one of a
+   small curated set of twelve-cell intermediates, chosen by measured
+   coverage". `scratch/probe_mask_cover.py` is the set-cover measurement —
+   correct but slow (~2 min a landing), and the two halves cover 6 of 54 builds,
+   so the curated set has to be mostly straddling masks. Expected: 23.3% of
+   landings, ≈14% of games, against today's 1.7%.
+3. **Per-leftover shapes**, which is what the published tables actually do and
+   what the remaining 70.8% → 23.3% gap is. This is the expensive one: a
+   completion library per target shape.
