@@ -11,6 +11,7 @@ from unittest import mock
 
 import build_opener_routes
 import probe_pc_funnel
+import ttr.agent.blitz.recovery as recovery_module
 
 from build_opener_routes import (
     COMPLETION_PATH,
@@ -38,6 +39,7 @@ from build_opener_routes import (
 from ttr.agent.blitz.patterns import (
     MIRRORED_PCO_HOLD_I,
     STANDARD_PCO_HOLD_I,
+    PC_REGION_LINES,
     PcRoute,
     PcRouteObservation,
     PcTarget,
@@ -45,6 +47,9 @@ from ttr.agent.blitz.patterns import (
     _route_observation,
     board_matches_pattern,
     load_pc_routes_json,
+    pc_route_from_data,
+    pc_route_to_data,
+    route_board_mask,
     save_pc_routes_json,
     pc_target_from_data,
     pc_target_to_data,
@@ -87,7 +92,7 @@ from ttr.agent.blitz.opener_routes import (
     OPENER_SETUP_ROUTE_PATH,
     load_opener_route_libraries,
 )
-from ttr.agent.cost import DEFAULT_HANDLING
+from ttr.agent.cost import DEFAULT_HANDLING, clone_board
 from ttr.cli import (
     _board_from_blitz_rust_boundary,
     _parse_blitz_rust_boundary,
@@ -3569,3 +3574,337 @@ class RecoveryCliEntryPointTest(unittest.TestCase):
         ):
             ttr.cli.main()
         command.assert_not_called()
+
+
+_MASK_OBSERVATION = PcRouteObservation("I", "O", ("J", "L", "S", "T", "Z"), 1)
+_MASK_TARGET = PcTarget("I", 0, BOARD_ROWS - 1, 0, 0)
+
+
+class RouteBoardMaskTest(unittest.TestCase):
+    """``route_board_mask`` reads the region the way the Rust bridge does."""
+
+    def test_an_empty_board_is_zero_not_none(self) -> None:
+        # Zero and None are different answers and the difference is
+        # load-bearing: a setup route carries mask 0, meaning "the empty
+        # board", while a route carrying None means "any board at all".
+        self.assertEqual(route_board_mask(Board(list("IJLOSTZ"))), 0)
+
+    def test_it_agrees_with_the_rust_bridge_on_a_real_residue(self) -> None:
+        from ttr.agent.blitz.rust_core import _bottom_region_mask
+
+        residue = residue_board(_STANDARD_BAG1)
+        self.assertEqual(
+            route_board_mask(residue),
+            _bottom_region_mask(residue, PC_REGION_LINES),
+        )
+
+    def test_a_cell_above_the_region_makes_it_none(self) -> None:
+        from ttr.agent.blitz.rust_core import _bottom_region_mask
+
+        board = Board(list("IJLOSTZ"))
+        board.grid[BOARD_ROWS - PC_REGION_LINES - 1][0] = "X"
+        self.assertIsNone(route_board_mask(board))
+        self.assertIsNone(_bottom_region_mask(board, PC_REGION_LINES))
+
+    def test_the_bit_layout_is_row_major_from_the_top_of_the_region(self) -> None:
+        board = Board(list("IJLOSTZ"))
+        board.grid[BOARD_ROWS - 1][3] = "X"
+        board.grid[BOARD_ROWS - PC_REGION_LINES][0] = "X"
+        self.assertEqual(
+            route_board_mask(board),
+            (1 << ((PC_REGION_LINES - 1) * BOARD_COLS + 3)) | 1,
+        )
+
+
+class RouteMaskSerialisationTest(unittest.TestCase):
+    def test_a_mask_round_trips(self) -> None:
+        route = PcRoute("r", (_MASK_TARGET,), _MASK_OBSERVATION, 970545045379)
+        self.assertEqual(pc_route_from_data(pc_route_to_data(route)), route)
+
+    def test_zero_is_written_and_is_not_confused_with_absent(self) -> None:
+        route = PcRoute("r", (_MASK_TARGET,), _MASK_OBSERVATION, 0)
+        data = pc_route_to_data(route)
+        self.assertEqual(data["start_mask"], 0)
+        self.assertEqual(pc_route_from_data(data).start_mask, 0)
+
+    def test_an_absent_mask_is_omitted_and_loads_as_none(self) -> None:
+        # The same discipline the optional target fields keep: a library
+        # written before this field existed must load, and must behave as it
+        # did -- which for selection means matching every board.
+        route = PcRoute("r", (_MASK_TARGET,), _MASK_OBSERVATION)
+        data = pc_route_to_data(route)
+        self.assertNotIn("start_mask", data)
+        self.assertIsNone(pc_route_from_data(data).start_mask)
+
+
+class RoutesForBoardTest(unittest.TestCase):
+    """The lookup narrows on cells, and only on cells."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.standard = residue_board(_STANDARD_BAG1)
+        cls.mirrored = residue_board(_MIRRORED_BAG1, pattern=MIRRORED_PCO_HOLD_I)
+        cls.standard_mask = route_board_mask(cls.standard)
+        cls.mirrored_mask = route_board_mask(cls.mirrored)
+
+    def _route(self, name, board, mask):
+        return PcRoute(name, (_MASK_TARGET,), _route_observation(board), mask)
+
+    def test_the_two_residues_have_different_masks(self) -> None:
+        # The premise of everything below. If the mirrors shared a mask the
+        # key would be no better than the observation.
+        self.assertNotEqual(self.standard_mask, self.mirrored_mask)
+
+    def test_only_the_matching_mask_comes_back(self) -> None:
+        library = PcTransitionLibrary((
+            self._route("std", self.standard, self.standard_mask),
+            self._route("mir", self.standard, self.mirrored_mask),
+        ))
+        self.assertEqual(
+            [route.name for route in library.routes_for_board(self.standard)],
+            ["std"],
+        )
+
+    def test_the_observation_lookup_still_returns_both(self) -> None:
+        # The hazard stated as a fact rather than as a worry: the queue key
+        # genuinely cannot tell these two boards apart, so every caller that
+        # uses it is exposed and only the board lookup is not.
+        library = PcTransitionLibrary((
+            self._route("std", self.standard, self.standard_mask),
+            self._route("mir", self.standard, self.mirrored_mask),
+        ))
+        self.assertEqual(
+            sorted(
+                route.name
+                for route in library.routes_for_observation(
+                    _route_observation(self.standard)
+                )
+            ),
+            ["mir", "std"],
+        )
+
+    def test_a_route_with_no_mask_matches_every_board(self) -> None:
+        library = PcTransitionLibrary((self._route("any", self.standard, None),))
+        self.assertEqual(
+            [route.name for route in library.routes_for_board(self.standard)],
+            ["any"],
+        )
+
+    def test_a_board_outside_the_region_matches_only_unkeyed_routes(self) -> None:
+        # Cloned before mutating. ``residue_board`` ends at a ``LegalLock``
+        # taken from ``cached_legal_locks``, and that cache hands out the SAME
+        # Board object every time, so writing into the result of a second call
+        # corrupts the fixture the other tests in this class are using.
+        stacked = clone_board(residue_board(_STANDARD_BAG1))
+        stacked.grid[BOARD_ROWS - PC_REGION_LINES - 1][0] = "X"
+        library = PcTransitionLibrary((
+            self._route("masked", self.standard, self.standard_mask),
+            self._route("any", self.standard, None),
+        ))
+        self.assertEqual(
+            [route.name for route in library.routes_for_board(stacked)], ["any"]
+        )
+
+
+class MaskSeparatesTheMirrorsTest(unittest.TestCase):
+    """The mask is what picks the right mirror -- proved by disabling the proxy.
+
+    ``standard`` and ``mirrored`` both withhold the ``I``, so their residues
+    share every field of the stage-2 key and differ only in cells. Before
+    ``start_mask`` the only thing choosing between them was
+    ``require_all_clear``: replay each candidate to an empty board and commit
+    the one that gets there. That works, and it is a proxy -- it answers "does
+    this route clear this board", not "is this route for this board".
+
+    These tests neutralise the proxy rather than remove it. With
+    ``route_reaches_empty`` stubbed to True, the all-clear filter admits
+    everything and cannot be doing the choosing; whatever still picks the right
+    route is the thing under test. The control below strips the masks under the
+    same stub and shows the wrong mirror committing, which is the hazard
+    reproduced on demand rather than argued about.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.completions = load_pc_routes_json(COMPLETION_PATH)
+        cls.residues = {
+            name: residue_board(_BAG1[name], pattern=_PATTERNS[name], held=_HELD[name])
+            for name in ("standard", "mirrored")
+        }
+        by_bag: dict[str, dict[str, PcRoute]] = {}
+        for route in cls.completions:
+            combination, bag2 = _route_pattern_and_bag(route)
+            if combination in ("standard", "mirrored"):
+                by_bag.setdefault(bag2, {})[combination] = route
+        # A bag both mirrors complete: with only one of them keyed there is
+        # nothing to choose between and the test would pass vacuously.
+        cls.bag2, cls.pair = next(
+            (bag, routes) for bag, routes in by_bag.items() if len(routes) == 2
+        )
+
+    def _start(self, name):
+        return completion_start_board(self.residues[name], self.bag2, held="I")
+
+    def _commit(self, library, board):
+        state = _CommitmentState()
+        emitted, gap = _commit_library_route(
+            board, state, _cheap_pc(), library, require_all_clear=True
+        )
+        return emitted, gap, state
+
+    def test_both_mirrors_are_keyed_at_the_same_observation(self) -> None:
+        # The premise. If the keys had separated on their own there would be
+        # no ambiguity for the mask to resolve.
+        self.assertEqual(
+            _route_observation(self._start("standard")),
+            _route_observation(self._start("mirrored")),
+        )
+        self.assertNotEqual(
+            route_board_mask(self._start("standard")),
+            route_board_mask(self._start("mirrored")),
+        )
+
+    def test_the_lookup_returns_one_route_per_board_not_two(self) -> None:
+        library = PcTransitionLibrary(tuple(self.pair.values()))
+        for name in ("standard", "mirrored"):
+            with self.subTest(residue=name):
+                board = self._start(name)
+                self.assertEqual(
+                    len(library.routes_for_observation(_route_observation(board))), 2
+                )
+                self.assertEqual(
+                    [_route_pattern_and_bag(r)[0] for r in library.routes_for_board(board)],
+                    [name],
+                )
+
+    def test_the_right_mirror_commits_with_the_all_clear_check_neutralised(
+        self,
+    ) -> None:
+        library = PcTransitionLibrary(tuple(self.pair.values()))
+        for name in ("standard", "mirrored"):
+            with self.subTest(residue=name):
+                board = self._start(name)
+                with mock.patch.object(
+                    recovery_module, "route_reaches_empty", lambda *a, **k: True
+                ):
+                    emitted, gap, state = self._commit(library, board)
+                self.assertIsNotNone(emitted)
+                self.assertFalse(gap)
+                self.assertEqual(_route_pattern_and_bag(state.route)[0], name)
+                # And it is the right route in the sense that matters: it
+                # actually empties the board, checked outside the stub.
+                self.assertTrue(route_reaches_empty(board, state.route))
+
+    def test_without_the_mask_the_wrong_mirror_commits(self) -> None:
+        """The positive control -- the hazard, on demand.
+
+        Same routes, same boards, masks stripped so selection falls back to
+        the observation alone. With the all-clear proxy neutralised there is
+        nothing left to choose on, and the library order decides: one of the
+        two boards commits the other board's route, which then places a piece
+        or two and bails.
+        """
+        stripped = PcTransitionLibrary(tuple(
+            PcRoute(route.name, route.targets, route.start_observation)
+            for route in self.pair.values()
+        ))
+        wrong = 0
+        for name in ("standard", "mirrored"):
+            board = self._start(name)
+            with mock.patch.object(
+                recovery_module, "route_reaches_empty", lambda *a, **k: True
+            ):
+                emitted, _gap, state = self._commit(stripped, board)
+            if emitted is None:
+                continue
+            if _route_pattern_and_bag(state.route)[0] != name:
+                wrong += 1
+                self.assertFalse(route_reaches_empty(board, state.route))
+        self.assertGreater(
+            wrong, 0, "stripping the mask changed nothing -- is it load-bearing?"
+        )
+
+    def test_the_committed_libraries_all_carry_a_mask(self) -> None:
+        for label, routes in (
+            ("setup", load_pc_routes_json(SETUP_PATH)),
+            ("completion", self.completions),
+        ):
+            missing = [r.name for r in routes if r.start_mask is None]
+            self.assertEqual(missing[:3], [], f"{label}: {len(missing)} unmasked")
+
+    def test_every_committed_setup_route_starts_from_the_empty_board(self) -> None:
+        for route in _spread(load_pc_routes_json(SETUP_PATH), 40):
+            self.assertEqual(route.start_mask, 0, route.name)
+
+
+class IntermediateStageRouteTest(unittest.TestCase):
+    """A stage-2 route no longer has to empty the board by itself.
+
+    ``require_all_clear`` was doing two jobs: identifying the board, and --
+    incidentally -- refusing anything that is not a whole completion. The
+    second was never intended. It is what makes a three-stage chain
+    unexpressible: a bridge, or a no-clear setup, is exactly the right route
+    for its board and clears nothing on its own, so the proxy rejects it while
+    the board key accepts it.
+
+    The refusal survives for a route with no mask, which is the only case where
+    the proxy is still the best identity check available.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.residue = residue_board(_STANDARD_BAG1)
+        cls.mask = route_board_mask(cls.residue)
+        completion = next(
+            route for route in load_pc_routes_json(COMPLETION_PATH)
+            if _route_pattern_and_bag(route)[0] == "standard"
+        )
+        cls.bag2 = _route_pattern_and_bag(completion)[1]
+        cls.board = completion_start_board(cls.residue, cls.bag2, held="I")
+        # The first two targets of a real completion: replayable on this board,
+        # and nowhere near emptying it.
+        cls.partial = completion.targets[:2]
+
+    def _library(self, mask):
+        return PcTransitionLibrary((
+            PcRoute("chain-setup", self.partial, _route_observation(self.board), mask),
+        ))
+
+    def test_the_partial_route_replays_but_does_not_empty_the_board(self) -> None:
+        # The premise: it is executable, so a refusal can only be about the
+        # all-clear rule and not about the route being broken.
+        landed = replay_route(self.board, PcRoute("p", self.partial))
+        self.assertIsNotNone(landed)
+        self.assertFalse(board_is_empty(landed))
+
+    def test_a_mask_keyed_partial_route_commits_at_stage_two(self) -> None:
+        state = _CommitmentState()
+        emitted, gap = _commit_library_route(
+            self.board, state, _cheap_pc(), self._library(self.mask),
+            require_all_clear=True,
+        )
+        self.assertIsNotNone(emitted)
+        self.assertFalse(gap)
+        self.assertEqual(state.route.name, "chain-setup")
+        self.assertEqual(state.funnel.route_commit, 1)
+        self.assertEqual(state.funnel.route_miss_unresolvable, 0)
+
+    def test_the_same_route_without_a_mask_is_still_refused(self) -> None:
+        state = _CommitmentState()
+        emitted, gap = _commit_library_route(
+            self.board, state, _cheap_pc(), self._library(None),
+            require_all_clear=True,
+        )
+        self.assertIsNone(emitted)
+        self.assertFalse(gap)
+        self.assertEqual(state.funnel.route_miss_unresolvable, 1)
+
+    def test_a_mask_that_does_not_match_is_a_coverage_gap_not_a_commit(self) -> None:
+        state = _CommitmentState()
+        emitted, gap = _commit_library_route(
+            self.board, state, _cheap_pc(), self._library(self.mask ^ 1),
+            require_all_clear=True,
+        )
+        self.assertIsNone(emitted)
+        self.assertTrue(gap)
+        self.assertEqual(state.funnel.route_miss_unresolvable, 0)
