@@ -25,7 +25,6 @@ def main():
     smoke = "--smoke" in sys.argv
     count = int(args[0]) if args else 60
     rng = random.Random(int(args[1]) if len(args) > 1 else 20260829)
-    suffix = ".smoke.json" if smoke else None
     if smoke:
         setup, completion = load_chained_route_libraries(
             bridge_path="data/blitz/pco_chain_bridge_routes.smoke.json",
@@ -66,7 +65,8 @@ def main():
     print(f"\nseeds {total}")
     print(f"  >=1 PC: {ones}/{total} = {ones / total:.4f}")
     print(f"  >=2 PC: {twos}/{total} = {twos / total:.4f}")
-    print(f"  chain rate given an opener PC: {twos / ones:.4f}" if ones else "")
+    if ones:
+        print(f"  chain rate given an opener PC: {twos / ones:.4f}")
     print(f"  distribution: {dict(sorted(tally.items()))}")
     print(f"  funnel: { {k: v for k, v in sorted(funnels.items()) if v} }")
     return 0
