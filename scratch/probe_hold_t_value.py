@@ -36,13 +36,45 @@ PIECES = "IJLOSTZ"
 _STANDARD_BAG1 = "ISTZLOJ"
 
 
+def _pattern_for(mask, fallback):
+    """Any one-of-each-six tiling of ``mask``, as the Pattern the DFS narrows from.
+
+    build_setup_route wants a Pattern to seed _combination_tilings, which then
+    returns every tiling of the same SHAPE by the six pieces other than the
+    withheld one -- so which seed tiling is handed in does not matter, only its
+    cell union does.
+    """
+    from build_chain_routes import multiset_tilings
+
+    # multiset_tilings works in REGION coordinates (row 0 at the top of the
+    # four rows); a Pattern is in board coordinates, because build_setup_route
+    # compares it against added_cells on a real board. Convert on the way out.
+    cells = frozenset(
+        (r, c) for r in range(4) for c in range(10) if mask >> (r * 10 + c) & 1
+    )
+    if frozenset().union(*fallback.values()) == frozenset(
+        (r + 36, c) for r, c in cells
+    ):
+        return fallback
+    for tiling in multiset_tilings(cells, 6):
+        pieces = [piece for piece, _cells in tiling]
+        if len(set(pieces)) == 6:
+            return {
+                piece: frozenset((r + 36, c) for r, c in shape)
+                for piece, shape in tiling
+            }
+    raise SystemExit(f"mask {mask} has no one-of-each six-piece tiling")
+
+
 def main():
     prefixes = int(sys.argv[1]) if len(sys.argv) > 1 else 200
     orderings = int(sys.argv[2]) if len(sys.argv) > 2 else 200
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 20260830)
     pattern = combination_pattern("standard")
     residue = residue_board(_STANDARD_BAG1, pattern=pattern, held="I")
-    mask = route_board_mask(residue)
+    mask = int(sys.argv[4]) if len(sys.argv) > 4 else route_board_mask(residue)
+    print(f"residue mask {mask}"
+          + ("" if len(sys.argv) > 4 else "   (the committed PCO residue)"))
     all_prefixes = ["".join(p) for p in itertools.permutations(PIECES, 4)]
     rng.shuffle(all_prefixes)
 
@@ -86,9 +118,10 @@ def main():
     rng.shuffle(bags)
     stage1 = collections.Counter()
     started = time.time()
+    shape = _pattern_for(mask, pattern)
     for index, bag in enumerate(bags[:orderings]):
         for held in ("T", "I"):
-            tilings = _combination_tilings(pattern, held)
+            tilings = _combination_tilings(shape, held)
             if not tilings:
                 stage1[f"{held}/no-tiling"] += 1
                 continue
