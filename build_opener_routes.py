@@ -102,6 +102,7 @@ from ttr.agent.blitz.patterns import (
     PcTarget,
     _mirror,
     _route_observation,
+    load_pc_routes_json,
     route_board_mask,
     save_pc_routes_json,
 )
@@ -947,6 +948,12 @@ def _output_paths(bag1_limit: int | None) -> tuple[Path, Path, Path]:
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--only",
+        default=None,
+        help="comma-separated combinations to sweep; the rest are carried "
+             "unchanged from the committed libraries",
+    )
+    parser.add_argument(
         "--bag1-limit",
         type=int,
         default=None,
@@ -961,6 +968,52 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _combination_of(route: PcRoute) -> str:
+    """``pco-<stage>-<combination>-<bag order>`` -> the combination."""
+    return route.name.split("-")[2]
+
+
+def _carried_combinations(only: str | None, bag1_limit: int | None) -> dict:
+    """Combinations taken from the committed libraries instead of re-swept.
+
+    Adding a combination re-runs every other one for nothing: a setup sweep is
+    deterministic given its pattern and tilings, so the six PCO families come
+    out byte for byte identical, and that is five of the eight hours. Carrying
+    them makes "the existing families are untouched" a fact about the file
+    rather than a comparison after the event -- they are the same objects.
+
+    Refused with ``--bag1-limit``: a truncated run's coverage sets are not the
+    committed library's, so attribution would mix two populations.
+    """
+    if not only:
+        return {}
+    if bag1_limit is not None:
+        raise SystemExit("--only cannot be combined with --bag1-limit")
+    swept = {name.strip() for name in only.split(",") if name.strip()}
+    known = {name for name, _held in _COMBINATIONS}
+    unknown = swept - known
+    if unknown:
+        raise SystemExit(f"unknown combinations: {sorted(unknown)}")
+    setups = load_pc_routes_json(SETUP_PATH)
+    completions = load_pc_routes_json(COMPLETION_PATH)
+    coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+    carried = {}
+    for name, _held in _COMBINATIONS:
+        if name in swept or name not in coverage["stage1"]:
+            continue
+        routes = tuple(r for r in setups if _combination_of(r) == name)
+        if not routes:
+            continue
+        carried[name] = (
+            routes,
+            tuple(r for r in completions if _combination_of(r) == name),
+            dict(coverage["stage1"][name]),
+            dict(coverage["stage2"][name]),
+            tuple(r.name.rsplit("-", 1)[-1] for r in routes),
+        )
+    return carried
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     bag1_orderings, bag2_orderings = _sweep_orderings(args.bag1_limit)
@@ -972,8 +1025,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     covered_by: dict[str, tuple[str, ...]] = {}
     keyable_by: dict[str, tuple[str, ...]] = {}
     started = time.time()
+    carried = _carried_combinations(args.only, args.bag1_limit)
 
     for pattern_name, held in _COMBINATIONS:
+        if pattern_name in carried:
+            routes, completions, one, two, covered = carried[pattern_name]
+            setup_routes.extend(routes)
+            completion_routes.extend(completions)
+            stage1[pattern_name] = one
+            stage2[pattern_name] = two
+            covered_by[pattern_name] = covered
+            keyable_by[pattern_name] = covered
+            print(f"carried [{pattern_name}]: {len(routes)} setup + "
+                  f"{len(completions)} completion routes, unchanged", flush=True)
+            continue
         pattern = combination_pattern(pattern_name)
         print(
             f"stage 1 [{pattern_name}]: {len(bag1_orderings)} bag-1 orderings, "
