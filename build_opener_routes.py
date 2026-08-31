@@ -186,7 +186,14 @@ _COMPLETION_PREFIX = 4
 # against 68.690) to 39.2 (85.357 against 46.190).
 _COMBINATIONS: tuple[tuple[str, str], ...] = (
     ("block", "T"),
-    ("blockMirror", "T"),
+    # ("blockMirror", "T") is NOT here, and its absence is measured rather than
+    # assumed. The 4x6 block is a rectangle, so its mirror is the same shape
+    # translated, and the set of bag-1 orderings that can build it came out
+    # IDENTICAL -- 1160 orderings, closed under the piece swap. The mirror
+    # therefore never wins a stage-1 key (the block is ahead of it and covers
+    # exactly the same bags) and contributed 1160 setup plus 4464 completion
+    # routes that the runtime could never commit. The PCO mirrors are not like
+    # this: standard and mirrored are attributed 1646 and 258 separately.
     ("standard", "I"),
     ("mirrored", "I"),
     ("standardZ", "Z"),
@@ -989,7 +996,14 @@ def _carried_combinations(only: str | None, bag1_limit: int | None) -> dict:
         return {}
     if bag1_limit is not None:
         raise SystemExit("--only cannot be combined with --bag1-limit")
-    swept = {name.strip() for name in only.split(",") if name.strip()}
+    # "none" re-emits from the committed parts without sweeping anything --
+    # which is how a combination is REMOVED: drop it from _COMBINATIONS and
+    # re-emit, and the coverage metadata is recomputed by this function rather
+    # than edited by hand.
+    swept = (
+        set() if only.strip() == "none"
+        else {name.strip() for name in only.split(",") if name.strip()}
+    )
     known = {name for name, _held in _COMBINATIONS}
     unknown = swept - known
     if unknown:

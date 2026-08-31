@@ -5,7 +5,6 @@
   "include_soft_drop": true,
   "tilings": {
     "block": 2,
-    "blockMirror": 2,
     "standard": 2,
     "mirrored": 2,
     "standardZ": 2,
@@ -16,10 +15,6 @@
   "combinations": [
     [
       "block",
-      "T"
-    ],
-    [
-      "blockMirror",
       "T"
     ],
     [
@@ -60,19 +55,6 @@
       "held": "T",
       "seconds": 45357.2,
       "orderings_attributed": 1160
-    },
-    "blockMirror": {
-      "orderings_tested": 5040,
-      "orderings_solved": 1160,
-      "rate": 0.23015873015873015,
-      "orderings_keyable": 1160,
-      "orderings_stranded": 0,
-      "distinct_residues": 1,
-      "residue_mask": 1083389756400,
-      "tilings": 2,
-      "held": "T",
-      "seconds": 60130.5,
-      "orderings_attributed": 0
     },
     "standard": {
       "orderings_tested": 5040,
@@ -176,16 +158,6 @@
       "bridge_failures": 0,
       "held": "T"
     },
-    "blockMirror": {
-      "orderings_tested": 5040,
-      "orderings_solved": 4464,
-      "orderings_rate": 0.8857142857142857,
-      "prefixes_tested": 840,
-      "prefixes_solved": 744,
-      "prefixes_rate": 0.8857142857142857,
-      "bridge_failures": 0,
-      "held": "T"
-    },
     "standard": {
       "orderings_tested": 5040,
       "orderings_solved": 4302,
@@ -248,8 +220,8 @@
     }
   },
   "opener_pc_rate": 0.690618858654573,
-  "setup_routes": 13660,
+  "setup_routes": 12500,
   "stage1_stranded_routes": 0,
-  "completion_routes": 29112,
-  "seconds": 125658.4
+  "completion_routes": 24648,
+  "seconds": 1.6
 }
