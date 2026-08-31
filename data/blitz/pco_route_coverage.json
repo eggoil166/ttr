@@ -4,6 +4,8 @@
   "truncated": false,
   "include_soft_drop": true,
   "tilings": {
+    "block": 2,
+    "blockMirror": 2,
     "standard": 2,
     "mirrored": 2,
     "standardZ": 2,
@@ -12,6 +14,14 @@
     "mirroredO": 2
   },
   "combinations": [
+    [
+      "block",
+      "T"
+    ],
+    [
+      "blockMirror",
+      "T"
+    ],
     [
       "standard",
       "I"
@@ -38,6 +48,32 @@
     ]
   ],
   "stage1": {
+    "block": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1160,
+      "rate": 0.23015873015873015,
+      "orderings_keyable": 1160,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 67711859775,
+      "tilings": 2,
+      "held": "T",
+      "seconds": 45357.2,
+      "orderings_attributed": 1160
+    },
+    "blockMirror": {
+      "orderings_tested": 5040,
+      "orderings_solved": 1160,
+      "rate": 0.23015873015873015,
+      "orderings_keyable": 1160,
+      "orderings_stranded": 0,
+      "distinct_residues": 1,
+      "residue_mask": 1083389756400,
+      "tilings": 2,
+      "held": "T",
+      "seconds": 60130.5,
+      "orderings_attributed": 0
+    },
     "standard": {
       "orderings_tested": 5040,
       "orderings_solved": 1890,
@@ -49,7 +85,7 @@
       "tilings": 2,
       "held": "I",
       "seconds": 2900.1,
-      "orderings_attributed": 1890
+      "orderings_attributed": 1646
     },
     "mirrored": {
       "orderings_tested": 5040,
@@ -62,7 +98,7 @@
       "tilings": 2,
       "held": "I",
       "seconds": 3107.7,
-      "orderings_attributed": 302
+      "orderings_attributed": 258
     },
     "standardZ": {
       "orderings_tested": 5040,
@@ -75,7 +111,7 @@
       "tilings": 2,
       "held": "Z",
       "seconds": 3098.9,
-      "orderings_attributed": 898
+      "orderings_attributed": 452
     },
     "mirroredS": {
       "orderings_tested": 5040,
@@ -88,7 +124,7 @@
       "tilings": 2,
       "held": "S",
       "seconds": 2903.9,
-      "orderings_attributed": 362
+      "orderings_attributed": 264
     },
     "standardO": {
       "orderings_tested": 5040,
@@ -101,7 +137,7 @@
       "tilings": 2,
       "held": "O",
       "seconds": 3446.6,
-      "orderings_attributed": 768
+      "orderings_attributed": 656
     },
     "mirroredO": {
       "orderings_tested": 5040,
@@ -118,10 +154,10 @@
     },
     "combined": {
       "orderings_tested": 5040,
-      "orderings_solved": 4292,
-      "rate": 0.8515873015873016,
-      "orderings_keyable": 4292,
-      "keyable_rate": 0.8515873015873016,
+      "orderings_solved": 4508,
+      "rate": 0.8944444444444445,
+      "orderings_keyable": 4508,
+      "keyable_rate": 0.8944444444444445,
       "hold_i_solved": 2192,
       "standard_only": 302,
       "mirrored_only": 302,
@@ -130,6 +166,26 @@
     }
   },
   "stage2": {
+    "block": {
+      "orderings_tested": 5040,
+      "orderings_solved": 4464,
+      "orderings_rate": 0.8857142857142857,
+      "prefixes_tested": 840,
+      "prefixes_solved": 744,
+      "prefixes_rate": 0.8857142857142857,
+      "bridge_failures": 0,
+      "held": "T"
+    },
+    "blockMirror": {
+      "orderings_tested": 5040,
+      "orderings_solved": 4464,
+      "orderings_rate": 0.8857142857142857,
+      "prefixes_tested": 840,
+      "prefixes_solved": 744,
+      "prefixes_rate": 0.8857142857142857,
+      "bridge_failures": 0,
+      "held": "T"
+    },
     "standard": {
       "orderings_tested": 5040,
       "orderings_solved": 4302,
@@ -191,9 +247,9 @@
       "held": "O"
     }
   },
-  "opener_pc_rate": 0.6199461451247166,
-  "setup_routes": 11340,
+  "opener_pc_rate": 0.690618858654573,
+  "setup_routes": 13660,
   "stage1_stranded_routes": 0,
-  "completion_routes": 20184,
-  "seconds": 29192.6
+  "completion_routes": 29112,
+  "seconds": 125658.4
 }
