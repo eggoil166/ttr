@@ -25,6 +25,10 @@ rediscovered.
   balanced one can withhold **only** the `T`. The committed combination list
   (`I`/`O`/`Z` standard, `I`/`O`/`S` mirrored) is not a design decision — it is
   *exactly* the set of pieces the shape can spare.
+- **The anchor lineage:** 0.32788 rigid PCO, 0.37124 once stage 1 searched the
+  residue *shape*, 0.54296 with the `Z`/`S` combinations, 0.61995 with the `O`
+  pair, **0.690618858654573 with the 4x6 block** — the first balanced residue,
+  and so the first combination able to withhold a `T`.
 - **The escape is real but narrow.** Balanced residues are abundant (295,360 of
   587,400 flat ones) but ones tileable by *one of each* of the six non-`T`
   pieces are rare — of the top six by freedom, only the 4x6 block. Its stage 2
@@ -745,6 +749,29 @@ anchor unchanged.
 
 The PCO mirrors are **not** like this (1646 and 258 attributed separately): a
 staircase is not its own reflection. Do not generalise from one to the other.
+
+So the combination list is now **seven, not eight** — `block` appears once. That
+is a general point about shape choice rather than an accident: a residue with a
+vertical mirror symmetry needs one family where an asymmetric one needs two, and
+it shows in what a family costs per ordering it wins.
+
+    block       1160 attributed for 1160 setup + 4464 completion routes
+    mirroredO     72 attributed for 1160 setup + 3058 completion routes
+
+`mirroredO` is the weakest thing in the library by that measure and `block` the
+strongest.
+
+### A note on the `O` pair, which was nearly declined
+
+112 of the upgraded orderings came from `standardO` — meaning **no** hold-`I` or
+chiral family covered them, and without the `O` pair they would have been in the
+"nothing covered it" bucket at 0%. They are now worth 88.57% each, +0.94 points.
+
+The `O` pair converts at 46.19% and was the weakest addition on this branch. Its
+real contribution turns out to be **holding coverage open for a better route to
+arrive later** — which is not an argument that could have been made when it was
+added, and is a reason to be slower about pruning a low-converting family than
+its own rate suggests.
 
 ### Value ordering and aliasing
 
