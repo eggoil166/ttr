@@ -87,7 +87,14 @@ def main():
         (coverage["stage1"][name]["residue_mask"], held)
         for name, held in (tuple(pair) for pair in coverage["combinations"])
     ]
-    assert set(order) == set(families), (sorted(order), sorted(families))
+    # A family may legitimately commit nothing: two combinations whose
+    # stage-1 coverage is identical are ordered, and the second never wins a
+    # key. That is not a defect in the coverage file, it is dead weight in the
+    # library, so it is reported rather than asserted away.
+    idle = [family for family in order if family not in families]
+    if idle:
+        print(f"  families that commit nothing: {idle}")
+    assert set(families) <= set(order), (sorted(order), sorted(families))
     rate = sum(
         families[family] * (len(answered[family]) / 5040) for family in order
     ) / 5040

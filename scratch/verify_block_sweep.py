@@ -126,8 +126,6 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
 
 
 def decompose():
@@ -187,3 +185,7 @@ def decompose():
         print(f"  {count:5d}  from {label}")
     print(f"  total orderings the new families take: {len(claimed)}")
     print(f"  anchor movement they explain: {gain / 5040 * 100:+.4f} points")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

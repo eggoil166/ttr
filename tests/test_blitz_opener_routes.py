@@ -3209,10 +3209,15 @@ class ValueOrderedLibraryTest(unittest.TestCase):
     order. The choice is made at the empty board, before bag 2 is visible, so
     it cannot be made on the board and has to be made at generation time.
 
-    Getting it wrong costs 85.357% - 68.690% = 16.7 points of stage-2
-    conversion on every contested ordering, and **nothing in the funnel says
-    so**: both routes commit, both emit six targets, both leave a residue a
-    completion is keyed to. Only the conversion rate differs.
+    Getting it wrong costs the difference between two families' stage-2 rates
+    on every contested ordering, and **nothing in the funnel says so**: both
+    routes commit, both emit six targets, both leave a residue a completion is
+    keyed to. Only the conversion rate differs.
+
+    The invariant is "the best-converting family that covers this ordering is
+    the one that commits", NOT "hold-I wins". Those were the same statement
+    while the hold-I families were the best; the 4x6 block converts at 88.57%
+    and they are not any more.
     """
 
     @classmethod
@@ -3221,19 +3226,32 @@ class ValueOrderedLibraryTest(unittest.TestCase):
         cls.library = PcTransitionLibrary(cls.setups)
         cls.rank = {name: index for index, (name, _held) in enumerate(_COMBINATIONS)}
         cls.hold_i = {name for name, held in _COMBINATIONS if held == "I"}
+        coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+        cls.stage2 = {
+            name: coverage["stage2"][name]["orderings_rate"]
+            for name, _held in _COMBINATIONS
+        }
         cls.by_order: dict[str, list[str]] = {}
         for route in cls.setups:
             combination, bag_order = _route_pattern_and_bag(route)
             cls.by_order.setdefault(bag_order, []).append(combination)
 
     def _contested(self) -> list[str]:
-        """Orderings both a hold-I and a non-hold-I combination cover."""
+        """Orderings two families with DIFFERENT stage-2 rates both cover.
+
+        Two families on the same rate are not contested in any way that
+        matters: whichever commits, the ordering converts identically. Before
+        the block was added this was spelled "a hold-I and a non-hold-I", which
+        meant the same thing only because the hold-I pair was the top rate.
+        """
         return sorted(
             order
             for order, names in self.by_order.items()
-            if any(name in self.hold_i for name in names)
-            and any(name not in self.hold_i for name in names)
+            if len({self.stage2[name] for name in names}) > 1
         )
+
+    def _best(self, order: str) -> float:
+        return max(self.stage2[name] for name in self.by_order[order])
 
     def test_the_file_is_written_in_descending_stage_two_value_order(self) -> None:
         # The cheap guard. Necessary but nowhere near sufficient on its own --
@@ -3245,7 +3263,7 @@ class ValueOrderedLibraryTest(unittest.TestCase):
         self.assertEqual(ranks, sorted(ranks))
         self.assertEqual(set(ranks), set(self.rank.values()))
 
-    def test_the_runtime_commits_the_hold_i_route_where_both_exist(self) -> None:
+    def test_the_runtime_commits_the_best_converting_route(self) -> None:
         contested = self._contested()
         # Guard against the sample degenerating: if retiling ever made the
         # hold-I combinations cover everything the others do, there would be
@@ -3263,12 +3281,16 @@ class ValueOrderedLibraryTest(unittest.TestCase):
                 self.assertIsNotNone(emitted)
                 self.assertFalse(gap)
                 committed, _order = _route_pattern_and_bag(state.route)
-                self.assertIn(committed, self.hold_i, "committed the cheaper route")
+                self.assertEqual(
+                    self.stage2[committed], self._best(bag_order),
+                    "committed the cheaper route",
+                )
 
-    def test_the_committed_route_leaves_the_i_in_hold_on_a_contested_bag(self) -> None:
+    def test_the_committed_route_holds_the_best_family_piece(self) -> None:
         # The same claim one level down, in the units the value order is about:
         # not "which route name" but "which piece the residue is holding",
-        # which is what decides whether the 85.357% completions are reachable.
+        # which is what decides which completion library the residue can reach.
+        held_by = dict(_COMBINATIONS)
         for bag_order in _spread(self._contested(), 8):
             with self.subTest(bag_order=bag_order):
                 state = _CommitmentState()
@@ -3280,7 +3302,13 @@ class ValueOrderedLibraryTest(unittest.TestCase):
                 )
 
                 self.assertIsNotNone(residue)
-                self.assertEqual(_route_observation(residue).hold, "I")
+                committed, _order = _route_pattern_and_bag(state.route)
+                self.assertEqual(
+                    _route_observation(residue).hold, held_by[committed]
+                )
+                self.assertEqual(
+                    self.stage2[committed], self._best(bag_order)
+                )
 
     def test_a_wrongly_ordered_library_commits_the_lower_value_route(self) -> None:
         """The positive control: file order is what decides, so it must be right.
@@ -3311,14 +3339,16 @@ class ValueOrderedLibraryTest(unittest.TestCase):
             if emitted is None:
                 continue
             committed, _order = _route_pattern_and_bag(state.route)
-            if committed not in self.hold_i:
+            if self.stage2[committed] < self._best(bag_order):
                 flipped += 1
                 residue = replay_route(
                     Board(list(bag_order) + list(_BAG2_FILLER)), state.route
                 )
-                # And the residue is holding something else, so the 85.357%
-                # completion library is not keyed to it at all.
-                self.assertNotEqual(_route_observation(residue).hold, "I")
+                # And the residue is holding a different piece, so it reaches a
+                # lower-converting completion library instead.
+                self.assertEqual(
+                    _route_observation(residue).hold, dict(_COMBINATIONS)[committed]
+                )
         self.assertGreater(
             flipped, 0, "reversing the library changed nothing -- order is not load-bearing?"
         )
@@ -4218,10 +4248,31 @@ class WithholdablePiecesTest(unittest.TestCase):
                 }
                 self.assertEqual(built, spare)
 
-    def test_the_t_is_wanted_but_unreachable(self) -> None:
-        # Withholding a T would convert at stage 2 as well as the I does -- it
-        # is not that the T is a bad piece to hold, it is that the residue
-        # cannot spare it. Recorded so the next reader does not re-derive it.
-        self.assertNotIn(
-            "T", {held for _combination, held in _COMBINATIONS}
-        )
+    def test_the_t_is_withheld_only_by_a_balanced_shape(self) -> None:
+        """The dual, and the reason the block was swept at all.
+
+        A `T` is withheld by exactly the combinations whose residue is
+        checkerboard BALANCED, and by no combination whose residue is not. It
+        was never that the `T` is a poor piece to hold -- stage 2 holding one
+        converts at 88.57%, the best on this branch -- it was that an
+        unbalanced residue cannot spare it.
+        """
+        for name, held in _COMBINATIONS:
+            with self.subTest(combination=name):
+                balanced = self._imbalance(combination_pattern(name)) == 0
+                self.assertEqual(held == "T", balanced)
+
+    def test_a_balanced_residue_can_spare_only_the_t(self) -> None:
+        # And the other half of the dual: drop a non-T piece from a balanced
+        # region and the remaining six contain exactly one T, which is odd,
+        # which it refuses.
+        for name, held in _COMBINATIONS:
+            if self._imbalance(combination_pattern(name)):
+                continue
+            with self.subTest(combination=name):
+                pattern = combination_pattern(name)
+                spare = {
+                    piece for piece in "IJLOSTZ"
+                    if _combination_tilings(pattern, piece)
+                }
+                self.assertEqual(spare, {"T"})
