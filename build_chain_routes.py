@@ -94,14 +94,15 @@ _STAGE_PREVIEW_DEPTH = 2
 _COMPLETION_PREVIEW_DEPTH = 3
 # The holds the opener's completion library is keyed to, in descending stage-2
 # value order. A setup chooses which of its four pieces to leave behind, so it
-# can aim at these -- and aiming at the I is worth 85.4%, the chiral pieces
-# 68.7%, the O 46.2%.
+# can aim at these -- and aiming at the T is worth 88.6%, the I 85.4%, the
+# chiral pieces 68.7%, the O 46.2%.
 #
-# Four of the seven, not three: the O combinations landed in the opener and
-# brought their own completion library with them. Counted from the artefact
-# rather than taken from the combination list, because the two can drift and
-# only the artefact decides what a chain setup can hand off to.
-_COMPLETION_HOLDS = ("I", "Z", "S", "O")
+# FIVE of the seven now, not three: the O combinations brought their own
+# completion library and the 4x6 block brought a hold-T one, which is also the
+# best-converting of them. Counted from the artefact rather than taken from the
+# combination list, because the two can drift and only the artefact decides
+# what a chain setup can hand off to.
+_COMPLETION_HOLDS = ("T", "I", "Z", "S", "O")
 # What a setup aims to leave behind, best first. The four above are the letters
 # the opener withheld and so the ones its completion library is keyed to; the
 # rest follow rather than being refused, because a completion that never swaps

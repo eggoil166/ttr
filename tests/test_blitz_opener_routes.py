@@ -2191,6 +2191,9 @@ _HELD = dict(_COMBINATIONS)
 # One bag-1 ordering each combination covers -- the first, found by sweeping.
 # Used to rebuild a residue without replaying the library.
 _BAG1 = {
+    # The 4x6 block, which withholds the T: a balanced residue can spare only
+    # that piece, so this is the one combination whose residue holds one.
+    "block": "IJLOSZT",
     "standard": _STANDARD_BAG1,
     "mirrored": _MIRRORED_BAG1,
     "standardZ": "IJLOSTZ",
@@ -2719,9 +2722,12 @@ class NoStrandedSetupRouteTest(unittest.TestCase):
         # change -- the completion library came out byte identical -- so the
         # whole of the difference is stage 1's 38.41% -> 43.49%.
         # 0.32788 rigid; 0.37124 once stage 1 searched the residue SHAPE;
-        # 0.54296 with the Z/S combinations; 0.61995 with the O pair as well.
-        # Stage 2 for hold-I is untouched throughout -- 4302/5040 in all four.
-        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.6199, places=4)
+        # 0.54296 with the Z/S combinations; 0.61995 with the O pair as well;
+        # 0.69062 with the 4x6 block, the first BALANCED residue and so the
+        # first combination able to withhold a T.
+        # Stage 2 for hold-I is untouched throughout -- 4302/5040 in all five.
+        self.assertAlmostEqual(coverage["opener_pc_rate"], 0.6906, places=4)
+        self.assertEqual(coverage["stage2"]["standard"]["orderings_solved"], 4302)
 
 
 # A bag-1 ordering the standard assignment realises whose *first* DFS solution

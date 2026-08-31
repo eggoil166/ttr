@@ -342,10 +342,22 @@ class ChainCompletionHoldsTest(unittest.TestCase):
         self.assertEqual(set(_COMPLETION_HOLDS), holds)
 
     def test_the_preference_order_is_descending_stage_two_value(self) -> None:
-        # I 85.4%, chiral 68.7%, O 46.2%. Aiming a setup at the wrong one is
+        # T 88.6%, I 85.4%, chiral 68.7%, O 46.2% -- read off the committed
+        # coverage rather than restated, so the order cannot drift from the
+        # rates it claims to follow. Aiming a setup at the wrong one is
         # invisible in the funnel and costs conversion.
-        self.assertEqual(_COMPLETION_HOLDS[0], "I")
-        self.assertEqual(_COMPLETION_HOLDS[-1], "O")
+        import json
+
+        from build_opener_routes import _COMBINATIONS, COVERAGE_PATH
+
+        coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+        best: dict[str, float] = {}
+        for name, held in _COMBINATIONS:
+            rate = coverage["stage2"][name]["orderings_rate"]
+            best[held] = max(best.get(held, 0.0), rate)
+        rates = [best[held] for held in _COMPLETION_HOLDS]
+        self.assertEqual(rates, sorted(rates, reverse=True))
+        self.assertEqual(_COMPLETION_HOLDS[0], "T")
 
 
 class ChainLibraryTest(unittest.TestCase):

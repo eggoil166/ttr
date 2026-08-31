@@ -170,11 +170,12 @@ _COMPLETION_PREFIX = 4
 # Measured stage-2 rates over the whole 840-prefix key space, which is where
 # the order comes from:
 #
+#     withhold T    744/840 = 88.571%   (the 4x6 block; a BALANCED residue)
 #     withhold I    717/840 = 85.357%
 #     withhold Z/S  577/840 = 68.690%
 #     withhold O    388/840 = 46.190%
 #
-# Get this order wrong and the runtime commits a 46.2% route where an 85.4%
+# Get this order wrong and the runtime commits a 46.2% route where an 88.6%
 # one was available, and NOTHING IN THE FUNNEL SAYS SO -- both routes commit,
 # both run six locks, both leave a residue some completion is keyed to, and
 # only the stage-2 conversion differs. ``ValueOrderedLibraryTest`` pins it
