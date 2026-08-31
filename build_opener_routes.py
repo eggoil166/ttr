@@ -997,6 +997,19 @@ def _carried_combinations(only: str | None, bag1_limit: int | None) -> dict:
     setups = load_pc_routes_json(SETUP_PATH)
     completions = load_pc_routes_json(COMPLETION_PATH)
     coverage = json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+    # A combination that is neither named nor present in the committed coverage
+    # cannot be carried and would be swept silently -- which is how a
+    # "--only block" run ends up sweeping blockMirror as well, at double the
+    # cost, discovered an hour in. Name it up front instead.
+    uncarryable = sorted(
+        name for name, _held in _COMBINATIONS
+        if name not in swept and name not in coverage["stage1"]
+    )
+    if uncarryable:
+        raise SystemExit(
+            f"{uncarryable} are new and cannot be carried; add them to --only "
+            f"or sweep everything"
+        )
     carried = {}
     for name, _held in _COMBINATIONS:
         if name in swept or name not in coverage["stage1"]:

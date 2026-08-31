@@ -122,8 +122,68 @@ def main():
     for piece, count in holds.most_common():
         print(f"    {piece}: {count}/{total} = {count / total:.4f}")
     print(f"  T was 744/20184 = 0.0369 before the sweep")
+    decompose()
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def decompose():
+    """What the block upgraded, ordering by ordering.
+
+    Overlap alone does not say whether the rate moved. The block sorts FIRST on
+    value, so for any ordering it covers it displaces whatever family served
+    that ordering before -- and if that was the O pair at 46.19% or the chiral
+    pair at 68.69%, the rate rises through BETTER ROUTES even under complete
+    overlap. Only orderings a hold-I family already served at 85.36% gain
+    little. So the informative split is not overlap versus new, it is which
+    family the block took each ordering from.
+    """
+    before = json.loads(
+        pathlib.Path("scratch/coverage_before.json").read_bytes().decode()
+    )
+    snapshot = json.loads(
+        pathlib.Path("scratch/library_before.json").read_bytes().decode()
+    )
+    old_order = [tuple(pair)[0] for pair in before["combinations"]]
+    old_rate = {n: before["stage2"][n]["orderings_rate"] for n in old_order}
+    old_covered = {n: set() for n in old_order}
+    for name in snapshot["setup"]:
+        fields = name.split("-")
+        old_covered[fields[2]].add(fields[3])
+
+    coverage = json.loads(pathlib.Path(COVERAGE).read_bytes().decode())
+    routes = load_pc_routes_json(SETUP)
+    new_covered = {
+        n: {r.name.split("-")[3] for r in routes if family(r) == n}
+        for n in NEW_FAMILIES
+    }
+    new_rate = {
+        n: coverage["stage2"][n]["orderings_rate"] for n in NEW_FAMILIES
+    }
+
+    print("\n=== the upgrade, ordering by ordering ===")
+    claimed = set()
+    buckets = Counter()
+    gain = 0.0
+    for new_name in [n for n, _h in
+                     [tuple(p) for p in coverage["combinations"]]
+                     if n in NEW_FAMILIES]:
+        for order in sorted(new_covered[new_name]):
+            if order in claimed:
+                continue
+            claimed.add(order)
+            previous = next(
+                (n for n in old_order if order in old_covered[n]), None
+            )
+            was = old_rate[previous] if previous else 0.0
+            label = ("nothing covered it" if previous is None
+                     else f"{previous} at {was:.4f}")
+            buckets[label] += 1
+            gain += new_rate[new_name] - was
+    for label, count in buckets.most_common():
+        print(f"  {count:5d}  from {label}")
+    print(f"  total orderings the new families take: {len(claimed)}")
+    print(f"  anchor movement they explain: {gain / 5040 * 100:+.4f} points")
