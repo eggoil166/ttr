@@ -38,8 +38,8 @@ What shipped: a chain that completes on **1.67%** of bags, and the measurement
 that says the two losses (70.8% → 23.3% from forcing one residue, 23.3% → 2.5%
 from the connected-half split) are both ours rather than the engine's.
 
-The one thing this opened that *is* worth having is an **opener** change, not a
-chain one — see Part 6.
+The one thing this opened that *is* worth having was an **opener** change, not
+a chain one, and it landed: **`opener_pc_rate` 0.61995 → 0.69062**, see Part 6.
 
 ## Part 1 — the mask key
 
@@ -675,3 +675,110 @@ What it does justify, if anything, is a **cheap opener experiment**: sweep the
 4x6 block as a seventh and eighth combination, placed first in value order, and
 see what `opener_pc_rate` does. That is a stage-1 and stage-2 sweep, three to
 four hours, and its payoff is opener rate rather than chaining.
+
+## Part 6 — the 4x6 block: the opener goes 0.61995 → 0.69062
+
+The one thing the chaining work opened that was worth building, and it is an
+**opener** change rather than a chain one.
+
+    old anchor  0.6199461451247166   =  218717/352800
+    new anchor  0.690618858654573    =  730951/1058400      +7.07 points
+
+Recomputed from the libraries through `PcTransitionLibrary`'s own index, not
+read from the coverage file, and identical to it.
+
+### What was swept
+
+| | stage 1 | stage 2 |
+|---|---|---|
+| `block` (4x6, withholds `T`) | 1160/5040 = **23.02%** | 744/840 = **88.57%** |
+| the six PCO families | carried, byte-identical | carried, byte-identical |
+
+Stage 1 combined **4292/5040 → 4508/5040** (85.16% → 89.44%). 88.57% is the
+best stage-2 conversion measured on this project, which is why the block sorts
+first.
+
+Two predictions survived: a 200-prefix sample called stage 2 at 89.0% against
+the full sweep's 88.57%, and a 250-ordering sample called stage 1 at 22.4%
+against 23.02%.
+
+### Condition 3, discharged by construction rather than by comparison
+
+`--only` sweeps the named combinations and carries the rest straight out of the
+committed libraries, so the six PCO families are **the same route objects**, not
+equal ones: **0 dropped, 0 changed, 0 added** on both stages. It also cut the
+job from eight hours to three, which mattered — this sweep was interrupted
+seven times.
+
+### Where the +7.07 points came from
+
+Overlap does not mean no gain: the block sorts first, so it *displaces*
+whatever served an ordering before, and a displaced `O` route at 46.19% becomes
+88.57%.
+
+| orderings | previously served by | contribution |
+|---|---|---|
+| 216 | **nothing** | **+3.80** |
+| 446 | `standardZ` at 68.69% | +1.76 |
+| 112 | `standardO` at 46.19% | +0.94 |
+| 98 | `mirroredS` at 68.69% | +0.39 |
+| 244 | `standard` at 85.36% | +0.16 |
+| 44 | `mirrored` at 85.36% | +0.03 |
+| **1160** | | **+7.07** |
+
+New coverage is 54% of the gain and upgrades are 46%. The sum reproduces the
+anchor movement exactly, which is the arithmetic checking itself.
+
+**What this says about sweeping another balanced shape:** the upgrade half is
+now largely spent — a second shape would face a field where 1160 orderings
+already convert at 88.57% — so its value would rest on *new coverage*, of which
+this one found 216. Worth measuring before assuming.
+
+### The mirror was redundant, and that is a property of rectangles
+
+`blockMirror` swept identically (1160/5040, 744/840) and was attributed **zero
+orderings**: its covered set is *identical* to `block`'s, because a rectangle's
+mirror is the same shape translated and the block's covered set turned out
+closed under the piece swap. It could never win a stage-1 lookup, so its 1160
+setup and 4464 completion routes were dead weight — dropped, 26.3 MB → 22.9 MB,
+anchor unchanged.
+
+The PCO mirrors are **not** like this (1646 and 258 attributed separately): a
+staircase is not its own reflection. Do not generalise from one to the other.
+
+### Value ordering and aliasing
+
+    stage-2 rates in emission order: 0.8857, 0.8536, 0.8536, 0.6869, 0.6869, 0.4619, 0.4619
+    descending: True
+    contested orderings: 3692   (was 1904)
+    stake:  112 x 42.38 pts,  88 x 22.50,  544 x 19.88,
+            500 x 16.67,     288 x 3.21,  2160 x 0.00
+    mean stake 7.26 points, max 42.38 (was 39.17)
+
+Contested orderings nearly doubled and the worst-case stake rose from 39.17 to
+**42.38** points, because the top and bottom of the order moved further apart.
+The 2160 zero-stake orderings are contested between families on equal rates,
+where the order cannot cost anything.
+
+`ValueOrderedLibraryTest` and `WithholdablePiecesTest` both had to be
+generalised, and **they failed correctly first**: they asserted "hold-`I` wins",
+which was only ever a coincidence of hold-`I` being the best rate. The invariant
+is "the best-converting family that covers this ordering commits", and the
+`T` guard is now the dual — a `T` is withheld by exactly the balanced-residue
+combinations and by no other. The aliasing guards pass unchanged.
+
+### The `T` preference: survived where it was swept, still deferred elsewhere
+
+    block family:  1362/4464 = 0.3051 of completions leave a T
+    PCO families:   744/20184 = 0.0369 -- carried, so unchanged
+
+The block's 30.51% matches the 30.9% measured in Part 5 before it was built.
+It is far above the **7.4% ceiling** measured for the PCO residue because the
+mechanism is different: the PCO shape must *place* its `T`, whereas the block
+withholds one and stage 2 sometimes keeps it.
+
+**The deferred regeneration is still deferred.** Carrying the six families is
+what made this sweep affordable, and the cost of that is that their completions
+never saw the preference. Its value there was measured at 3.7 → 7.4 points of
+landing-hold-`T`, worth about +0.06 points of second-PC rate — still poor value
+on its own, and still good value folded into whatever regeneration comes next.

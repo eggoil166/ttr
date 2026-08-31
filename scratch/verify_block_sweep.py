@@ -27,7 +27,7 @@ SETUP = "data/blitz/pco_setup_routes.json"
 COMPLETION = "data/blitz/pco_completion_routes.json"
 COVERAGE = "data/blitz/pco_route_coverage.json"
 OLD_ANCHOR = 0.6199461451247166
-NEW_FAMILIES = {"block", "blockMirror"}
+NEW_FAMILIES = {"block"}
 
 
 def digest(route) -> str:
