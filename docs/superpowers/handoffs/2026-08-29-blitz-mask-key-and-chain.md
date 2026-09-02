@@ -38,6 +38,12 @@ rediscovered.
   against 15.2% — 24 points — but it is *conditional*. Moving the marginal
   `T`-availability by eight points moves the second-PC rate by one to three.
 
+**Reopened once, on the 4x6 block's `T` rate, and closed again on measurement:**
+block landings chain at 0.661 against PCO landings' 0.690 over 140 landings
+(z = -0.37, no difference). The block does carry a `T` far more often, but two
+`T`s are worth no more than none and half its extra ones arrive on top of one
+that was already there — see Part 7.
+
 What shipped: a chain that completes on **1.67%** of bags, and the measurement
 that says the two losses (70.8% → 23.3% from forcing one residue, 23.3% → 2.5%
 from the connected-half split) are both ours rather than the engine's.
@@ -809,3 +815,73 @@ what made this sweep affordable, and the cost of that is that their completions
 never saw the preference. Its value there was measured at 3.7 → 7.4 points of
 landing-hold-`T`, worth about +0.06 points of second-PC rate — still poor value
 on its own, and still good value folded into whatever regeneration comes next.
+
+## Part 7 — do block landings chain better? Measured: no.
+
+Chaining was reopened on the block's `T` rate: it withholds a `T` and leaves one
+in the buffer on 30.51% of landings against the PCO families' 3.69%, so a block
+landing should carry a `T` far more often, and the conditional table says a `T`
+is worth 24 points. **The premise about `T` availability holds. The conclusion
+drawn from it does not.**
+
+140 landings through the full-knowledge 4+6 ceiling probe — one ten-lock solve
+from the landing with the real queue, shape chosen freely, which is the
+published structure with a per-leftover target:
+
+    block landings   37/56 = 0.661
+    PCO landings     58/84 = 0.690
+    difference       -0.030, SE 0.081, z -0.37          -- no difference
+    blended, weighted by how often each family lands (block 29.5%): 0.682
+
+An earlier read of 3/6 looked like a large effect and regressed to nothing as
+the sample grew: -0.175 at n=59, -0.100 at n=98, -0.030 at n=140. Worth
+recording as a caution, not just a result.
+
+### Why the `T` advantage does not arrive
+
+The second PC splits on **how many** `T`s the four leftovers carry, not on
+whether they carry one:
+
+| | 0 `T` | 1 `T` | 2 `T` |
+|---|---|---|---|
+| block | 10/20 = 0.500 | **24/29 = 0.828** | **3/7 = 0.429** |
+| PCO | 33/52 = 0.635 | **25/32 = 0.781** | (never occurs) |
+
+**Two `T`s are worth no more than none.** And a block landing is the only kind
+that can carry two — the PCO residue must *place* its `T`, so a PCO landing
+draws at most bag 2's.
+
+So the advantage that matters is not "has a `T`" (block 0.62 against 0.38) but
+"has **exactly** one":
+
+    block  exactly one T on 0.52 of landings, converting 0.828
+    PCO    exactly one T on 0.38 of landings, converting 0.781
+
+Fifteen points of the useful case, not twenty-three of the raw case — and it is
+cancelled by the other side of the ledger. **Block landings without a usable
+`T` are worse than PCO's**: 0.481 against 0.635. The reason is in the buffer.
+
+    what the landing holds
+      block   T 0.30  Z 0.27  O 0.27  I 0.07  ...
+      PCO     S 0.24  O 0.21  I 0.19  Z 0.11  ...
+
+The PCO families withhold an `I`, `Z`, `S` or `O` and often still have it; the
+block withholds a `T` and mostly spends it, so what it holds instead is a
+leftover bag-2 piece — and it holds an `I` on 0.07 of landings against PCO's
+0.19. It trades an `I` in hand for a `T`, and when the `T` is redundant that
+trade is a loss.
+
+### What this changes
+
+**Nothing about whether to build a chain library.** The ceiling is ~0.68
+whichever family lands, our shipped chain is 1.7%, and the whole of that gap is
+still the per-leftover shape work — 70.8% → 23.3% — exactly where Part 3 left
+it. The block neither helps nor hurts that case.
+
+**Something about what a future combination should be selected for.** Not
+"withholds a `T`", but "supplies a `T` *when the bag-2 tail does not*". Those
+are different objectives and only the second is worth anything. A combination
+that could choose its withheld piece against the tail — hold the `T` when bag 2
+spends it early, hold the `I` otherwise — is the shape of the idea that would
+actually move this, and it is not something the current one-piece-per-shape
+structure can express.
