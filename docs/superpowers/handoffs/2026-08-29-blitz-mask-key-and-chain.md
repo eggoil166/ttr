@@ -1048,3 +1048,68 @@ measured conversion, not by how many landings can reach them.
 That is a cheap measurement (a conversion sample per candidate, ~10 minutes
 each) and it decides which five shapes get 84 hours spent on them. Spending the
 hours on a reachability-picked set would buy 0.55 where 0.95 was available.
+
+## Part 10 — the conversion screen, and the projection that survives reconciliation
+
+Thirteen candidate shapes, shortlisted by tiling freedom and then **measured**,
+25 bag-3 orderings each at the cheap budget:
+
+| residue | conversion | median solve | max | reach |
+|---|---|---|---|---|
+| `1083389575680` | **1.000** (25/25) | 5.1 s | 14.8 | 4/19 |
+| `1083372929536` | 0.920 | 6.8 s | 12.4 | 6/19 |
+| `1035024073216` | 0.880 | 10.0 s | 17.6 | 4/19 |
+| `1083372864256` | 0.800 | 6.4 s | 14.8 | 5/19 |
+| `1083389641216` | 0.800 | 8.1 s | 17.7 | 4/19 |
+| `33318517763` | 0.800 | 6.8 s | 13.8 | 4/19 |
+| `1083388837904` | 0.800 | 3.9 s | 11.3 | 3/19 |
+| `1083389444608` | 0.760 | 7.1 s | 16.9 | 3/19 |
+| `1066192568416` | 0.600 | 2.3 s | 9.2 | 4/19 |
+| `1083372961792` | 0.480 | 9.3 s | 15.7 | 3/19 |
+| `136431291392` | **0.440** | — | — | **7/19** |
+
+**Conversion spans 0.440 to 1.000 across shapes the tiling screen rated
+equally**, and the most *reachable* shape is the worst converter in the set.
+Tiling count shortlists; only measurement ranks.
+
+### The joint cover
+
+Greedy on (landings newly covered) × (measured conversion):
+
+    +1083372929536:  6 landings at 0.920
+    +1083372864256:  5 landings at 0.800
+    +1035024073216:  1 at 0.880
+    +33318517763:    1 at 0.800
+    +1083388837904:  1 at 0.800
+    +136431291392:   1 at 0.440
+    6 shapes cover 15/19 landings, mean conversion 0.773
+
+### Reconciled
+
+    conversion-weighted capture      0.655 of landings
+    ceiling, same cheap budget       0.682 of landings (140 landings)
+    fraction of the ceiling          0.96
+    of games                         0.655 x 0.6906 = 45%
+
+**The projection now sits just under the ceiling instead of above it**, which
+is what the reconciliation was for. My earlier 0.74–0.90 was wrong: it
+multiplied a 0.95 reach by a 0.95 conversion, when the joint cover actually
+gives 0.79 reach at a 0.773 mean. **45% of games, not 51–62%** — and against
+the 37% the sweep was authorised on.
+
+    sweep cost at a 7 s median: 9.8 h per shape, 59 h for six
+
+### The general finding, stated once
+
+**On this problem, shape selection dominates solver budget.** The budget
+question was worth halving the bill (0.550 against 0.567 at 2.6x the speed).
+The shape question is worth 0.440 against 1.000 on the same budget. It is the
+same lesson that turned the 4x6 block from a marginal combination into the best
+family in the opener library, and it has now appeared twice.
+
+> **And never cost a sweep off a wall-clock mean on this machine.** It suspends
+> between sessions. One shape reported a 131 s mean and a 4867 s max; excluding
+> that single outlier the mean is 10.0 s. An 81-minute solve is a suspend, it is
+> invisible unless the max is inspected, and it is why an earlier pair of means
+> (41.6 s and 16.2 s) differed far more than their conversions justified. Use
+> the median, and print the max next to it.
