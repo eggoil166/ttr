@@ -52,6 +52,20 @@ def main():
         print(f"  blended (weighted, block lands {share:.3f} of the time): "
               f"{share * b + (1 - share) * p:.3f}")
 
+    # leftovers[0] is the landing hold: the probe builds the string as
+    # hold + current + preview[:2].
+    print("")
+    print("what is in the buffer at the landing:")
+    for family, subset in (("block", block), ("pco", pco)):
+        holds = collections.Counter(row[1][0] for row in subset)
+        total = sum(holds.values()) or 1
+        print(f"  {family:5s} " + "  ".join(
+            f"{piece} {count / total:.2f}"
+            for piece, count in holds.most_common()
+        ))
+    print("  (the PCO families withhold an I, Z, S or O and often still hold "
+          "it at the landing; the block withholds a T and mostly spends it)")
+
     print("\nby how many Ts the four leftovers carry:")
     for family, subset in (("block", block), ("pco", pco)):
         counts = collections.defaultdict(list)
