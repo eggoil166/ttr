@@ -16,17 +16,25 @@ import sys
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "scratch/blocklanding.out.txt"
+    paths = sys.argv[1:] or [
+        "scratch/blocklanding.out.txt", "scratch/blocklanding2.out.txt"
+    ]
     line = re.compile(
         r"^\[(\d+)/\d+\] (\S+) leftovers=(\S+) \((\S+)\) plans=(\d+) "
         r"cleared=(True|False)"
     )
     rows = []
-    for text in open(path, encoding="utf-8"):
-        match = line.match(text)
-        if match:
-            _i, combination, leftovers, _bucket, _plans, cleared = match.groups()
-            rows.append((combination, leftovers, cleared == "True"))
+    for path in paths:
+        try:
+            handle = open(path, encoding="utf-8")
+        except OSError:
+            continue
+        with handle:
+            for text in handle:
+                match = line.match(text)
+                if match:
+                    _i, combination, leftovers, _b, _p, cleared = match.groups()
+                    rows.append((combination, leftovers, cleared == "True"))
     if not rows:
         print("no landings yet")
         return 0
@@ -40,6 +48,14 @@ def main():
     block = [r for r in rows if r[0] == "block"]
     pco = [r for r in rows if r[0] != "block"]
     print(f"landings {len(rows)}  (block {len(block)}, pco {len(pco)})")
+    if block and pco:
+        import math
+
+        b = sum(1 for r in block if r[2]) / len(block)
+        p_ = sum(1 for r in pco if r[2]) / len(pco)
+        se = math.sqrt(b * (1 - b) / len(block) + p_ * (1 - p_) / len(pco))
+        print(f"  block - pco = {b - p_:+.3f}, SE {se:.3f}, "
+              f"z {(b - p_) / se if se else 0:+.2f}")
     print(f"  block landings : {rate(block)}")
     print(f"  pco landings   : {rate(pco)}")
     print(f"  blended sample : {rate(rows)}")
