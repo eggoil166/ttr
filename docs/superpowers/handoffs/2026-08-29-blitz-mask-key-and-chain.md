@@ -995,3 +995,56 @@ because both could move the estimate by a factor:
 2. ~~Conversion at the cheap solver budget.~~ **Measured: 0.550 against 0.567,
    at 16.2 s against 41.6.** The cheap budget is free — the bill is 113 h, not
    291.
+
+## Part 9 — shape selection, measured before the sweep
+
+The costing said this measurement should come first and might be worth as much
+as the budget question. It is worth more.
+
+| residue | six-piece tilings of the free region | stage-B conversion | solve |
+|---|---|---|---|
+| `136431291392` | 51 | **0.550** (22/40) | ~16 s |
+| `1083372864256` | ≥200 (cap) | **0.775** (31/40) | ~10 s |
+| `1083372929536` | ≥200 (cap) | **0.950** (38/40) | ~12 s |
+
+The 0.567/0.550 the whole costing rested on was **one of the least free
+residues in the set** — the greedy cover picked it for reachability and nothing
+else. A shape screened on how freely its 24 free cells tile converts at
+**0.950, above the opener's own stage 2 (0.8536)**, and solves no slower.
+
+The tiling count separates the poor shape from the good ones but does not rank
+within them (both ≥200 shapes gave 0.775 and 0.950), so it is a screen and not
+a substitute for measuring.
+
+> **A measurement hazard this turned up.** Solve times here are wall clock, and
+> this machine suspends between sessions: shape B reported a mean of 131 s and a
+> max of 4867 s, and excluding that single outlier the mean is **10.0 s**. An
+> 81-minute "solve" is a suspend. Use a trimmed mean or CPU time; do not cost a
+> sweep off a wall-clock mean taken on this machine.
+
+### What it does to the projection
+
+    P(stage A reaches a curated shape)   ~0.95   (5 shapes, 18/19 landings)
+    P(stage B converts), well-chosen      0.775-0.950
+    capturable                           ~0.74-0.90 of landings
+    of games                             ~51%-62%
+
+against the **37%** the sweep was authorised on, and against today's **1.7%**.
+The ceiling measured earlier was ~0.68 of landings — the capturable figure now
+exceeds it, which is not a contradiction but a warning: that ceiling was a
+*lower* bound (5 of its 7 misses were budget-limited, n=24, ±9 points), so the
+two should be re-reconciled rather than stacked.
+
+    cost at ~12 s a solve: 5040 keys x 5 shapes = 84 machine hours
+
+### One thing to redo before sweeping
+
+**The cover was computed on reachability and the shapes should be chosen on
+conversion.** Those are different axes — the most reachable shape converts
+0.550 and a less reachable one converts 0.950 — so the five-shape set needs
+re-picking as a joint optimisation: cover the landings using shapes weighted by
+measured conversion, not by how many landings can reach them.
+
+That is a cheap measurement (a conversion sample per candidate, ~10 minutes
+each) and it decides which five shapes get 84 hours spent on them. Spending the
+hours on a reachability-picked set would buy 0.55 where 0.95 was available.
