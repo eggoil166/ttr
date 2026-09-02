@@ -26,6 +26,8 @@ Measures, per landing:
 """
 import collections
 import itertools
+import json
+import pathlib
 import random
 import sys
 import time
@@ -90,13 +92,45 @@ def leftover_residues(landing):
                 if lock.lines_cleared:
                     continue
                 mask = _bottom_region_mask(lock.board, REGION)
-                if mask is None:
+                if mask is None or not _supported(mask):
                     continue
                 following.setdefault((mask, lock.board.hold), lock.board)
-        frontier = following
+        # Capped, flattest first. Unpruned this is 50^4 placements deduplicated
+        # into six figures and a lock enumeration each -- an hour a landing.
+        # The cap makes every count below a LOWER bound on the residues the four
+        # leftovers can reach, which is the direction that matters for costing:
+        # the real library is at least this big.
+        frontier = dict(
+            sorted(following.items(), key=lambda kv: _bumpiness(kv[0][0]))[:FRONTIER]
+        )
     return {
         key: board for key, board in frontier.items() if key[1] == wanted
     }
+
+
+FRONTIER = 300
+
+
+def _supported(mask: int) -> bool:
+    """No overhangs: what a four-lock stage should leave for a six-lock finish."""
+    for row in range(REGION - 1):
+        above = (mask >> (row * 10)) & 0x3FF
+        below = (mask >> ((row + 1) * 10)) & 0x3FF
+        if above & ~below:
+            return False
+    return True
+
+
+def _bumpiness(mask: int) -> int:
+    heights = []
+    for col in range(10):
+        height = 0
+        for row in range(REGION):
+            if mask >> (row * 10 + col) & 1:
+                height = REGION - row
+                break
+        heights.append(height)
+    return sum(abs(a - b) for a, b in zip(heights, heights[1:]))
 
 
 def main():
@@ -109,6 +143,7 @@ def main():
     )
     shapes = collections.Counter()
     solves = []
+    collected = []
     for index in range(count):
         landing, combination = opener_landing(
             rng, setup_routes, setups, completions
@@ -122,8 +157,18 @@ def main():
         print(f"[{index + 1}/{count}] {combination} leftovers={leftovers} "
               f"-> {len(residues)} (mask, hold) states, {len(masks)} distinct "
               f"16-cell residues", flush=True)
-        # Cost one six-lock clearing solve on the flattest of them.
-        if residues:
+        collected.append({
+            "combination": combination,
+            "leftovers": leftovers,
+            "masks": sorted(masks),
+        })
+        pathlib.Path("scratch/foursix_masks.json").write_bytes(
+            json.dumps(collected).encode() + bytes([10])
+        )
+        # Cost one six-lock clearing solve on the flattest of them, on the
+        # first few landings only -- the timing settles long before the mask
+        # sets do, and the sets are what the cost turns on.
+        if residues and index < 5:
             key, board = min(residues.items(), key=lambda kv: kv[0][0])
             after = _route_observation(board)
             started = time.time()
