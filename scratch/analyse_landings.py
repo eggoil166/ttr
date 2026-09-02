@@ -82,6 +82,15 @@ def main():
     print("  (the PCO families withhold an I, Z, S or O and often still hold "
           "it at the landing; the block withholds a T and mostly spends it)")
 
+    print("")
+    print("exactly one T is the useful case; two is not twice as good:")
+    for family, subset in (("block", block), ("pco", pco)):
+        one = [r for r in subset if r[1].count('T') == 1]
+        rest = [r for r in subset if r[1].count('T') != 1]
+        n = len(subset) or 1
+        print(f"  {family:5s} exactly one T on {len(one) / n:.2f} of landings: {rate(one)}")
+        print(f"        none or two          {len(rest) / n:.2f}: {rate(rest)}")
+
     print("\nby how many Ts the four leftovers carry:")
     for family, subset in (("block", block), ("pco", pco)):
         counts = collections.defaultdict(list)
