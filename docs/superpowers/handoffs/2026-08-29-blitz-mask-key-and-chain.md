@@ -885,3 +885,107 @@ that could choose its withheld piece against the tail — hold the `T` when bag 
 spends it early, hold the `I` otherwise — is the shape of the idea that would
 actually move this, and it is not something the current one-piece-per-shape
 structure can express.
+
+## Part 8 — costing the per-leftover shape library
+
+Everything cheaper is measured and exhausted. This is the cost of the thing
+that closes the 1.7% → ~0.68 gap, and it is **not** started.
+
+### The structure, and why the commitment point is not the problem
+
+The 4+6 split has its second decision point in exactly the right place, which I
+had not checked before:
+
+    landing        dealt 12, phase 5   hold H, current bag2[4],
+                                       preview bag2[5..6] + bag3[0..2]
+      stage A  4 locks   the four leftovers -> a 16-cell residue
+    boundary       dealt 16, phase 2   hold bag3[0], current bag3[1],
+                                       preview bag3[2..6]      <- ALL of bag 3
+      stage B  6 locks   six of bag 3 -> empty
+
+At the boundary the hold plus current plus a five-deep preview is **all seven
+pieces of bag 3**. So stage B commits with nothing hidden, and stage A only
+ever places the four leftovers, which are visible at the landing. **A library
+loses nothing to hidden information.** That is why the published tables can key
+on the leftover multiset.
+
+The one thing a library gives up is that stage A picks the *shape* knowing the
+leftovers and `bag3[0..2]`, not the bag-3 order stage B will face — the same
+trade the opener makes between its stages, where it costs 100% → 85.36%.
+
+### Q1 — how much of the ceiling is capturable
+
+    P(stage A reaches a curated shape)   ~0.95   (5 shapes, 18/19 landings)
+    P(stage B converts on that shape)    ~0.55   (11/20, one shape)
+    capturable                           ~0.52 of landings
+    ceiling                              ~0.68
+    fraction of the ceiling              ~0.77
+
+Both inputs are soft and in opposite directions: the 0.95 is **optimistic** (a
+capped frontier, 19 landings) and the 0.55 is one shape at n=20, SE 0.11, and
+would rise with a better shape or a bigger solver budget. Read it as "most of
+the ceiling, not a fraction of it" rather than as 77%.
+
+Even at the low end that is **~0.52 × 0.69 = 36% of games** getting a second
+perfect clear, against today's 1.7%.
+
+### Q2 — how many shapes, and do they share
+
+**They share.** Greedy cover over 19 landings, re-ranked each round:
+
+    reachable 16-cell residues per landing: median 130, max 222
+    best single shape reaches                7/19
+    5 shapes reach                          18/19
+    1 landing reached no supported residue at all
+
+This is the **opposite** of the twelve-cell intermediate, where 43 masks served
+11 landings almost one apiece. A handful of shapes is a library; a mask per
+landing is an enumeration. This one is a library.
+
+### Q3 — machine hours and artefact
+
+Stage B cannot collapse by prefix: its six placements consume six of the seven
+bag-3 pieces, so all seven are in the key. **5040 keys per shape.**
+
+| budget | solve | 5 shapes | converts |
+|---|---|---|---|
+| cand 12, 12k states | 4–9 s | **42 h** | lower (unmeasured) |
+| cand 32, 60k states | ~38 s | **266 h** | 0.55 measured |
+
+Stage A is cheap: 1470 keys at `preview_depth` 2, a four-lock no-clear DFS,
+well under an hour.
+
+    artefact   5 x 5040 x 6 targets  ~=  18 MB on top of today's 22 MB
+
+**The hours are the whole problem**, and they are worse than they look on a
+machine that suspends between sessions — this project's last sweep took three
+CPU-hours across nine interruptions and several days of wall clock.
+
+### Q4 — does it need a runtime change? No.
+
+- Stage A commits at an empty board, so it goes in the **stage-1** slot, where
+  `require_all_clear` does not apply — and it is not supposed to clear.
+- Stage B commits at a residue and *does* clear to empty, so the **stage-2**
+  slot takes it unchanged.
+- Different shapes under one key are separated by `start_mask`, which already
+  exists.
+- Stage A's prefix key needs `preview_depth`, which already exists.
+
+**The mask key paid for this in advance.** Nothing new is required.
+
+### The recommendation
+
+The honest summary is that this is **buildable, worth building, and expensive
+in exactly one dimension**. It is not the "expensive" of the twelve-cell
+enumeration, which would not have compressed at any price; it is 42–266 machine
+hours of stage-B solving for something like a 36%-of-games second PC.
+
+Before committing those hours I would want two cheap things measured first,
+because both could move the estimate by a factor:
+
+1. **Stage-B conversion on the best shape rather than the most-reachable one.**
+   0.55 is one arbitrary shape. The opener's equivalent varies from 46.19% to
+   88.57% across shapes, and picking well is what turned the block from
+   marginal to the best family in the library.
+2. **Conversion at the cheap solver budget.** If 4–9 s converts near 0.55, the
+   bill is 42 h rather than 266, and the whole decision changes.
