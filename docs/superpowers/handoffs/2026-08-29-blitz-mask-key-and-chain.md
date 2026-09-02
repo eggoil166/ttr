@@ -916,17 +916,17 @@ trade the opener makes between its stages, where it costs 100% → 85.36%.
 ### Q1 — how much of the ceiling is capturable
 
     P(stage A reaches a curated shape)   ~0.95   (5 shapes, 18/19 landings)
-    P(stage B converts on that shape)    ~0.55   (11/20, one shape)
-    capturable                           ~0.52 of landings
+    P(stage B converts on that shape)     0.567  (34/60, SE 0.064, one shape)
+    capturable                           ~0.54 of landings
     ceiling                              ~0.68
-    fraction of the ceiling              ~0.77
+    fraction of the ceiling              ~0.79
 
 Both inputs are soft and in opposite directions: the 0.95 is **optimistic** (a
-capped frontier, 19 landings) and the 0.55 is one shape at n=20, SE 0.11, and
-would rise with a better shape or a bigger solver budget. Read it as "most of
-the ceiling, not a fraction of it" rather than as 77%.
+capped frontier, 19 landings) and the 0.567 is one arbitrary shape, so a
+well-chosen one should do better. Read it as "most of the ceiling, not a
+fraction of it" rather than as 79%.
 
-Even at the low end that is **~0.52 × 0.69 = 36% of games** getting a second
+Even at the low end that is **~0.54 × 0.69 = 37% of games** getting a second
 perfect clear, against today's 1.7%.
 
 ### Q2 — how many shapes, and do they share
@@ -949,8 +949,13 @@ bag-3 pieces, so all seven are in the key. **5040 keys per shape.**
 
 | budget | solve | 5 shapes | converts |
 |---|---|---|---|
-| cand 12, 12k states | 4–9 s | **42 h** | lower (unmeasured) |
-| cand 32, 60k states | ~38 s | **266 h** | 0.55 measured |
+| cand 12, 12k states | mean **16.2 s**, max 29 s | **113 h** | **0.550** (22/40) |
+| cand 32, 60k states | mean **41.6 s**, max 434 s | **291 h** | **0.567** (34/60) |
+
+**The cheap budget is the one to use.** It converts the same to within noise
+(0.550 against 0.567, on samples of 40 and 60) at 2.6x the speed, and its worst
+case is 29 s where the generous budget's is 434 — which matters more than the
+mean when a sweep has to survive being interrupted.
 
 Stage A is cheap: 1470 keys at `preview_depth` 2, a four-lock no-clear DFS,
 well under an hour.
@@ -987,5 +992,6 @@ because both could move the estimate by a factor:
    0.55 is one arbitrary shape. The opener's equivalent varies from 46.19% to
    88.57% across shapes, and picking well is what turned the block from
    marginal to the best family in the library.
-2. **Conversion at the cheap solver budget.** If 4–9 s converts near 0.55, the
-   bill is 42 h rather than 266, and the whole decision changes.
+2. ~~Conversion at the cheap solver budget.~~ **Measured: 0.550 against 0.567,
+   at 16.2 s against 41.6.** The cheap budget is free — the bill is 113 h, not
+   291.

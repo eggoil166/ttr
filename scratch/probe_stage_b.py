@@ -37,6 +37,11 @@ def main():
     mask = int(sys.argv[1])
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 60
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 20260902)
+    # The budget is the whole cost question: 5040 keys per shape means a factor
+    # of six on the solve time is a factor of six on the bill.
+    cheap = len(sys.argv) > 4 and sys.argv[4] == "cheap"
+    candidates, states = (12, 12_000) if cheap else (32, 60_000)
+    print(f"budget: candidate_limit={candidates} max_states={states}")
     print(f"residue {mask}, {bin(mask).count('1')} cells filled, "
           f"{40 - bin(mask).count('1')} free")
     print(render(mask))
@@ -57,7 +62,7 @@ def main():
             current=bag3[1], hold=bag3[0], preview=bag3[2:],
             bag_index=_route_observation(board).next_queue_bag_index,
             initial_mask=mask, max_locks=6, max_lines=REGION,
-            candidate_limit=32, max_states=60_000,
+            candidate_limit=candidates, max_states=states,
             signatures="any", include_soft_drop=True, use_cargo=False,
         )
         times.append(time.time() - clock)
