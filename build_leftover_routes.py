@@ -85,7 +85,15 @@ _STAGE_A_PREVIEW_DEPTH = 2
 # to survive being interrupted.
 _CANDIDATE_LIMIT = 12
 _MAX_STATES = 12_000
-_CACHE_CLEAR_INTERVAL = 100
+# Cleared aggressively, and it costs almost nothing: the cache is keyed on the
+# board, and the queue is part of the board, so consecutive keys share no
+# entries and there is nothing to hit. What it does buy is not dying -- the
+# cache is bounded at 2048 ENTRIES, not by size, and each entry holds every
+# legal lock for a board with a grid apiece. At 100 keys between clears this
+# sweep reached 1.98 GB in 45 CPU-minutes and was still climbing; over 1470
+# keys that is a process killed somewhere past the middle, and the sweep writes
+# only at the end.
+_CACHE_CLEAR_INTERVAL = 10
 
 STAGE_A_PATH = Path("data/blitz/pco_leftover_stage_a_routes.json")
 STAGE_B_PATH = Path("data/blitz/pco_leftover_stage_b_routes.json")
