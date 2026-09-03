@@ -39,11 +39,32 @@ REGION = 4
 LOCKS = 4
 
 
-def supported(mask: int) -> bool:
-    for row in range(REGION - 1):
-        if ((mask >> (row * 10)) & 0x3FF) & ~((mask >> ((row + 1) * 10)) & 0x3FF):
-            return False
-    return True
+FRONTIER = 400
+
+
+def bumpiness(mask: int) -> int:
+    heights = []
+    for col in range(10):
+        height = 0
+        for row in range(REGION):
+            if mask >> (row * 10 + col) & 1:
+                height = REGION - row
+                break
+        heights.append(height)
+    return sum(abs(a - b) for a, b in zip(heights, heights[1:]))
+
+
+def covered_cells(mask: int) -> int:
+    """Empty cells with something above them -- what the stage-2 gate counts."""
+    total = 0
+    for col in range(10):
+        seen = False
+        for row in range(REGION):
+            if mask >> (row * 10 + col) & 1:
+                seen = True
+            elif seen:
+                total += 1
+    return total
 
 
 def constrained_shapes(landing) -> set[int]:
@@ -73,14 +94,30 @@ def constrained_shapes(landing) -> set[int]:
                 if step == LOCKS - 1 and not lock.used_hold:
                     continue
                 mask = _bottom_region_mask(lock.board, REGION)
-                if mask is None or not supported(mask):
+                if mask is None:
+                    continue
+                # Overhangs are only judged at the END. An intermediate state
+                # may carry one and have it filled by a later soft-drop tuck,
+                # so refusing them at every step -- which is what an earlier
+                # version did -- rules out shapes that are perfectly reachable.
+                if step == LOCKS - 1 and covered_cells(mask) > 1:
                     continue
                 spent = Counter(remaining)
                 spent[lock.piece] -= 1
                 key = (mask, lock.board.hold,
                        tuple(sorted(i for i in spent.items() if i[1])))
                 following.setdefault(key, lock.board)
-        frontier = following
+        # Capped, cleanest first. Unpruned this is four levels of lock
+        # enumeration over a frontier that reaches six figures; with the
+        # overhang test moved to the end there is nothing else holding it down.
+        # The cap makes every reach count below a LOWER bound, which is the
+        # safe direction for a coverage decision.
+        frontier = dict(
+            sorted(
+                following.items(),
+                key=lambda kv: (covered_cells(kv[0][0]), bumpiness(kv[0][0])),
+            )[:FRONTIER]
+        )
     return {key[0] for key in frontier if bin(key[0]).count("1") == 16}
 
 
