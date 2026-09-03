@@ -1,0 +1,161 @@
+"""The 4 + 6 per-leftover chain generator.
+
+Gates on the reasoning rather than on a swept artefact: the sweep is tens of
+hours and a test that took tens of hours would not be run. What is pinned here
+is the structure -- where each stage commits and what it can see -- because
+that is what makes the library able to capture the ceiling at all.
+"""
+
+from __future__ import annotations
+
+import unittest
+from collections import Counter
+
+from build_chain_routes import build_stage_route, multiset_tilings
+from build_leftover_routes import (
+    _BOUNDARY_PHASE,
+    _LANDING_PHASE,
+    _STAGE_A_LOCKS,
+    _STAGE_A_PREVIEW_DEPTH,
+    _STAGE_B_LOCKS,
+    mask_cells,
+)
+from build_chain_routes import _stage_board
+from ttr.agent.blitz.patterns import PcRoute, _route_observation, route_board_mask
+from ttr.agent.blitz.route_exec import replay_route
+
+# The best converter the screen found: 16 cells, no overhang, and 50/50 bag-3
+# orderings solved at the cheap budget.
+SHAPE = 1083389575680
+# Keys this shape builds for under the piece-multiset and final-swap
+# constraints, found by sweeping rather than guessed.
+BUILDS = (("I", "ILT"), ("I", "JOT"), ("I", "LIT"), ("I", "LOT"))
+# Keys an UNCONSTRAINED walk builds for and a constrained one does not -- the
+# ones where the walk was reaching past the four leftovers.
+LOOSE_ONLY = (("I", "JLT"), ("I", "JTL"), ("I", "LJT"))
+
+
+class LeftoverStructureTest(unittest.TestCase):
+    """Four placements past the landing, all of bag 3 is in view.
+
+    This is the fact the whole design rests on, and the reason the published
+    tables can key on the leftover multiset. It is arithmetic about the queue,
+    so it is checked on a board rather than argued.
+    """
+
+    def test_the_boundary_is_bag_phase_two(self) -> None:
+        board = _stage_board("I", "J", "LO", _LANDING_PHASE, 0)
+        self.assertEqual(
+            (_LANDING_PHASE + _STAGE_A_LOCKS) % 7, _BOUNDARY_PHASE
+        )
+        self.assertEqual(
+            _route_observation(board).next_queue_bag_index, _LANDING_PHASE
+        )
+
+    def test_the_ten_placements_are_four_lines(self) -> None:
+        self.assertEqual(_STAGE_A_LOCKS + _STAGE_B_LOCKS, 10)
+        self.assertEqual(bin(SHAPE).count("1"), 4 * _STAGE_A_LOCKS)
+
+    def test_stage_b_sees_every_piece_of_bag_three(self) -> None:
+        """Hold plus current plus a five-deep preview is seven pieces.
+
+        Stage B places six of them, so nothing it needs is hidden -- which is
+        why it can be keyed on the whole bag-3 ordering and solved offline.
+        """
+        board = _stage_board("I", "J", "LO", _LANDING_PHASE, 0)
+        observation = _route_observation(board)
+        visible = 1 + 1 + len(observation.preview)
+        self.assertEqual(visible, 7)
+        self.assertGreaterEqual(visible - 1, _STAGE_B_LOCKS)
+
+
+class StageAConstraintTest(unittest.TestCase):
+    """Stage A may place only the four leftovers, and that has two teeth."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cells = mask_cells(SHAPE)
+        cls.tilings = multiset_tilings(cls.cells, _STAGE_A_LOCKS)
+
+    def _build(self, hold, tail, **kwargs):
+        board = _stage_board(tail[0], hold, tail[1:], _LANDING_PHASE, 0)
+        built = build_stage_route(
+            board, self.cells, self.tilings, filled=frozenset(),
+            name="probe", locks=_STAGE_A_LOCKS,
+            preview_depth=_STAGE_A_PREVIEW_DEPTH, **kwargs,
+        )
+        return board, built
+
+    def test_the_shape_admits_a_four_piece_tiling(self) -> None:
+        self.assertTrue(self.tilings)
+        for tiling in self.tilings[:3]:
+            cells = [cell for _piece, shape in tiling for cell in shape]
+            self.assertEqual(len(cells), 16)
+            self.assertEqual(frozenset(cells), self.cells)
+
+    def test_an_unconstrained_walk_reaches_past_the_leftovers(self) -> None:
+        """Why the constraint exists, reproduced rather than asserted.
+
+        The queue advances on every placement, so by the fourth the current
+        piece is already bag3[0]. Left alone the walk will place it, and the
+        route then depends on a preview slot its declared depth says it never
+        reads.
+        """
+        for hold, tail in LOOSE_ONLY:
+            with self.subTest(key=hold + tail):
+                board, built = self._build(hold, tail)
+                self.assertIsNotNone(built, "fixture no longer builds at all")
+                landed = replay_route(board, built[0])
+                self.assertIsNotNone(landed)
+                # It reached the shape, and it did so by spending bag3[0].
+                self.assertEqual(route_board_mask(landed), SHAPE)
+                self.assertNotEqual(
+                    landed.hold,
+                    _route_observation(board).preview[_STAGE_A_PREVIEW_DEPTH],
+                )
+                # And the constrained walk refuses it, which is the point.
+                _b, strict = self._build(
+                    hold, tail,
+                    pieces=Counter(hold + tail), final_uses_hold=True,
+                )
+                self.assertIsNone(strict)
+
+    def test_the_constraint_leaves_bag3_zero_in_the_buffer(self) -> None:
+        checked = 0
+        for hold, tail in BUILDS:
+            board, built = self._build(
+                hold, tail,
+                pieces=Counter(hold + tail), final_uses_hold=True,
+            )
+            self.assertIsNotNone(built, hold + tail)
+            route, _left = built
+            landed = replay_route(board, route)
+            self.assertIsNotNone(landed)
+            observation = _route_observation(board)
+            self.assertEqual(
+                landed.hold, observation.preview[_STAGE_A_PREVIEW_DEPTH]
+            )
+            self.assertEqual(
+                _route_observation(landed).next_queue_bag_index,
+                _BOUNDARY_PHASE,
+            )
+            self.assertEqual(route_board_mask(landed), SHAPE)
+            self.assertTrue(route.targets[-1].used_hold)
+            checked += 1
+        self.assertGreater(checked, 0, "no route built -- nothing tested")
+
+    def test_the_route_replays_whatever_the_unread_slots_hold(self) -> None:
+        hold, tail = BUILDS[0]
+        board, built = self._build(
+            hold, tail, pieces=Counter(hold + tail), final_uses_hold=True,
+        )
+        self.assertIsNotNone(built)
+        route, _left = built
+        for filler in ("IJLOSTZ", "ZTSOLJI", "OOOOOOO"):
+            with self.subTest(filler=filler):
+                probe = _stage_board(
+                    tail[0], hold, tail[1:] + filler, _LANDING_PHASE, 0
+                )
+                landed = replay_route(probe, route)
+                self.assertIsNotNone(landed)
+                self.assertEqual(route_board_mask(landed), SHAPE)
