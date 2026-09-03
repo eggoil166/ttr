@@ -220,6 +220,8 @@ def build_stage_route(
     require_hold: Sequence[str] | None = None,
     locks: int = _STAGE_LOCKS,
     preview_depth: int | None = _STAGE_PREVIEW_DEPTH,
+    pieces: Counter | None = None,
+    final_uses_hold: bool = False,
 ) -> tuple[PcRoute, str] | None:
     """Fill ``target`` in three placements; return the route and the piece left.
 
@@ -239,9 +241,16 @@ def build_stage_route(
     """
     observation = _route_observation(board)
     ranks = {piece: index for index, piece in enumerate(require_hold or ())}
+    # ``pieces`` restricts the walk to a multiset of letters. Without it a
+    # four-lock stage will happily place the FIFTH piece it can reach -- the
+    # queue advances on every placement, so at step four the current piece is
+    # already preview[2] -- and the route then depends on a preview slot its
+    # declared depth says it never reads. The validator catches that after the
+    # fact; this stops it happening.
+    budget = Counter(pieces) if pieces is not None else None
     best_rank = len(ranks) if ranks else 0
 
-    def walk(state: Board, covered: frozenset, live):
+    def walk(state: Board, covered: frozenset, live):  # noqa: C901
         """Return ``(rank, targets, hold)`` for the best leaf under this node.
 
         One traversal, not one per wanted hold. The preference is over the
@@ -260,10 +269,24 @@ def build_stage_route(
         ):
             if lock.lines_cleared:
                 continue
+            if budget is not None and budget[lock.piece] <= 0:
+                continue
             cells = frozenset(
                 (row - _REGION_TOP, col)
                 for row, col in added_cells(state.grid, lock.new_grid)
             )
+            # The queue advances on every placement, so the piece that becomes
+            # current for the LAST one is already past the pieces this stage is
+            # allowed to use. Requiring that placement to come from the buffer
+            # is what leaves that piece untouched -- and a letter budget cannot
+            # express it, because the incoming piece may share a letter with one
+            # the stage does own.
+            if (
+                final_uses_hold
+                and not lock.used_hold
+                and covered | cells == target
+            ):
+                continue
             if not cells <= target or cells & covered:
                 continue
             narrowed = tuple(
@@ -276,7 +299,11 @@ def build_stage_route(
         ranked.sort(key=lambda item: item[:2])
         best = None
         for _rank, _order, lock, cells, narrowed in ranked:
+            if budget is not None:
+                budget[lock.piece] -= 1
             found = walk(lock.board, covered | cells, narrowed)
+            if budget is not None:
+                budget[lock.piece] += 1
             if found is None:
                 continue
             rank, targets, left = found
