@@ -159,3 +159,51 @@ class StageAConstraintTest(unittest.TestCase):
                 landed = replay_route(probe, route)
                 self.assertIsNotNone(landed)
                 self.assertEqual(route_board_mask(landed), SHAPE)
+
+
+class UsedHoldIsNotPortableTest(unittest.TestCase):
+    """A ``used_hold`` target cannot resolve when the buffer matches the current piece.
+
+    Swapping a piece for one of the same letter produces an identical
+    placement, so ``cached_legal_locks`` deduplicates it and returns **no**
+    lock with ``used_hold`` set. A route that ends on a swap therefore replays
+    on the board it was built for and not on one whose unread preview slot
+    happens to collide -- which is why the stage-A sweep validates its declared
+    preview depth against real boards and drops the routes that fail, rather
+    than trusting the structural argument alone.
+    """
+
+    def _locks(self, current: str, hold: str):
+        from ttr.agent.input_planner import cached_legal_locks
+        from ttr.cli import _board_from_blitz_rust_boundary
+
+        board = _board_from_blitz_rust_boundary(
+            current, hold, "TSOLJI", _LANDING_PHASE,
+            initial_mask=0, mask_lines=4,
+        )
+        return cached_legal_locks(board, allow_hold=True, include_soft_drop=True)
+
+    def test_matching_letters_yield_no_hold_locks(self) -> None:
+        locks = self._locks("Z", "Z")
+        self.assertTrue(locks)
+        self.assertEqual([lock for lock in locks if lock.used_hold], [])
+
+    def test_different_letters_do(self) -> None:
+        locks = self._locks("Z", "J")
+        self.assertTrue(any(lock.used_hold for lock in locks))
+
+    def test_so_a_swap_target_is_unresolvable_there(self) -> None:
+        from ttr.agent.blitz.patterns import PcTarget
+        from ttr.agent.blitz.route_exec import resolve_target
+        from ttr.cli import _board_from_blitz_rust_boundary
+
+        sample = next(lock for lock in self._locks("Z", "J") if lock.used_hold)
+        target = PcTarget(
+            sample.piece, sample.final_rot, sample.final_row, sample.final_col,
+            sample.lines_cleared,
+            sample.board.lock_metadata[-1].spin_kind, used_hold=True,
+        )
+        same = _board_from_blitz_rust_boundary(
+            "Z", "Z", "TSOLJI", _LANDING_PHASE, initial_mask=0, mask_lines=4
+        )
+        self.assertIsNone(resolve_target(same, target))

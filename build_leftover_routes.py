@@ -126,6 +126,7 @@ def sweep_stage_a(shapes: Sequence[int], limit: int | None = None) -> tuple:
     them is not placed would leave the shape short.
     """
     routes: list[PcRoute] = []
+    rejected = 0
     per_shape: dict[int, int] = {mask: 0 for mask in shapes}
     tilings = {mask: multiset_tilings(mask_cells(mask), _STAGE_A_LOCKS)
                for mask in shapes}
@@ -161,7 +162,22 @@ def sweep_stage_a(shapes: Sequence[int], limit: int | None = None) -> tuple:
             if found is None:
                 continue
             route, _left = found
-            _validate_stage_a(route, board, mask)
+            try:
+                _validate_stage_a(route, board, mask)
+            except RouteValidationError:
+                # Not a generator bug and not a coverage gap: a route whose
+                # declared preview depth it cannot honour is simply not
+                # emitted, and the next shape is tried.
+                #
+                # The cause is worth knowing. A target carrying used_hold=True
+                # is unresolvable on any board where the buffer and the current
+                # piece share a LETTER: the swap produces an identical
+                # placement, cached_legal_locks deduplicates it, and zero locks
+                # come back with used_hold set. So a route that ends on a swap
+                # replays on the board it was built for and not on one whose
+                # unread preview slot happens to collide.
+                rejected += 1
+                continue
             routes.append(route)
             per_shape[mask] += 1
             break
@@ -170,6 +186,7 @@ def sweep_stage_a(shapes: Sequence[int], limit: int | None = None) -> tuple:
         "keys_solved": len(routes),
         "rate": len(routes) / len(keys) if keys else 0.0,
         "per_shape": {str(k): v for k, v in per_shape.items()},
+        "routes_rejected_for_preview_depth": rejected,
         "seconds": round(time.time() - started, 1),
     }
     return tuple(routes), coverage
