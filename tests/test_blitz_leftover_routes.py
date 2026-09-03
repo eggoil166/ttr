@@ -207,3 +207,64 @@ class UsedHoldIsNotPortableTest(unittest.TestCase):
             "Z", "Z", "TSOLJI", _LANDING_PHASE, initial_mask=0, mask_lines=4
         )
         self.assertIsNone(resolve_target(same, target))
+
+
+class DeclaredDepthMissesOneBagHeadTest(unittest.TestCase):
+    """A validated stage-A route still fails for exactly one ``bag3[0]``.
+
+    Stage A ends on a swap, and the piece it swaps OUT is the letter sitting in
+    the buffer at that moment. When ``bag3[0]`` happens to carry that same
+    letter the swap produces an identical placement, ``cached_legal_locks``
+    deduplicates it, and the ``used_hold`` target cannot resolve. Every route
+    holds some letter at its closing swap, so every route has such a letter --
+    the depth-2 key it is filed under covers seven equally likely values of
+    ``bag3[0]`` and the route answers six of them.
+
+    ``_validate_stage_a`` probes two bag heads, ``IJLOSTZ`` and ``ZTSOLJI``, so
+    it catches only the routes that close holding an ``I`` or a ``Z`` and emits
+    the rest. That is not a bug in the validator so much as the wrong depth:
+    the honest declaration for a stage that reads ``bag3[0]`` through a swap is
+    3, and at depth 2 the sweep's coverage figure has to be multiplied by 6/7.
+
+    Pinned because the correction is worth fourteen percent of the whole chain
+    and because it is invisible from any single board.
+    """
+
+    def test_exactly_one_bag_head_breaks_a_validated_route(self) -> None:
+        from build_leftover_routes import _validate_stage_a
+
+        cells = mask_cells(SHAPE)
+        tilings = multiset_tilings(cells, _STAGE_A_LOCKS)
+        checked = 0
+        for hold, tail in BUILDS:
+            board = _stage_board(tail[0], hold, tail[1:], _LANDING_PHASE, 0)
+            built = build_stage_route(
+                board, cells, tilings, filled=frozenset(), name="probe",
+                locks=_STAGE_A_LOCKS, preview_depth=_STAGE_A_PREVIEW_DEPTH,
+                pieces=Counter(hold + tail), final_uses_hold=True,
+            )
+            self.assertIsNotNone(built, "fixture no longer builds")
+            route = built[0]
+            try:
+                _validate_stage_a(route, board, SHAPE)
+            except Exception:  # noqa: BLE001 - the validator's own rejection
+                continue
+            checked += 1
+            broken = []
+            for head in "IJLOSTZ":
+                probe = _stage_board(
+                    tail[0], hold, tail[1:] + head + "IJLOSTZ",
+                    _LANDING_PHASE, 0,
+                )
+                landed = replay_route(probe, route)
+                if landed is None or route_board_mask(landed) != SHAPE:
+                    broken.append(head)
+            with self.subTest(key=hold + tail):
+                # One, never none: the validator's two probes are not the
+                # whole seven, so passing it is not the same as being portable.
+                self.assertEqual(len(broken), 1, f"{hold}{tail}: {broken}")
+                # And it is the letter the closing swap puts down, which is
+                # what makes the loss predictable rather than incidental.
+                self.assertEqual(broken[0], route.targets[-1].piece)
+                self.assertTrue(route.targets[-1].used_hold)
+        self.assertTrue(checked, "no fixture route survived the validator")
