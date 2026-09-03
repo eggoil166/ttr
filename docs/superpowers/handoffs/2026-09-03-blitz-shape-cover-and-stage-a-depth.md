@@ -407,3 +407,35 @@ rather than on merit, and any of them substitutes cleanly.
    and now misleading. The first builds a route against the landing's own board
    and so measures depth-3 reach while the library shipped depth 2; the second
    reports a frontier cap as a shape count. Neither should be quoted again.
+
+## Conditions
+
+| condition | result |
+|---|---|
+| `opener_pc_rate` unchanged | **yes**, and re-measured: 600 landings from 846 uniformly drawn bags = 0.7092 against 0.690618858654573, z = 1.17 |
+| default path inert | **by construction** — `git diff 5354e1f..HEAD` touches no file under `ttr/`, and nothing under `ttr/` mentions the leftover library at all |
+| value ordering | pass, `tests.test_blitz_opener_routes`, 224 tests |
+| cross-hold aliasing | pass, same module |
+| full suite | **489 tests, 1 failure + 1 error, both pre-existing and neither near this work**: `test_tui` cannot import `textual`, and `test_agent_package`'s sonic-tuck seed scores 8554 against an expected 8971 |
+
+The suite had to be run in three chunks. Run whole under load it reached 7.7 GB
+and **died silently, twice** — no traceback, no summary, stderr empty. That is
+worth knowing before reading a green terminal as a pass: check for the "Ran N
+tests" line, because its absence is what a death looks like here.
+
+## What I would do next, in order
+
+1. **Sweep, in the greedy order of Part 8.** `1091979575296` first, then
+   `1091978854528` — the two that take coverage from nothing to 0.447. One
+   shape is about 1.5 hours at eight-way slicing.
+2. **Sweep stage A at depth 3** once the shape set is fixed, about twelve
+   machine-hours over the ten. It is cheap and it is the half that is currently
+   broken.
+3. **Measure the assembled library the way Part 11 measured the last one** — a
+   landing sample through the real `PcTransitionLibrary`, not through a
+   generator call. Every projection on this branch that was measured through a
+   probe rather than through the index has come back down; this one should be
+   made to survive that before it is believed.
+4. **Then, and only then, widen.** `136431279104` at depth 3, and the
+   round-2 shortlist against whatever residue is left. It is worth about a
+   point and a half and it is the last thing that is.
