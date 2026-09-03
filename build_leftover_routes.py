@@ -75,10 +75,26 @@ _LANDING_PHASE = 5
 _BOUNDARY_PHASE = 2
 _STAGE_A_LOCKS = 4
 _STAGE_B_LOCKS = 6
-# Stage A reads the current piece and two preview slots: four placements advance
-# the queue four times, and the fourth piece comes out of hold. Declaring the
-# depth keys it on 1470 prefixes instead of 308,700 five-deep previews.
-_STAGE_A_PREVIEW_DEPTH = 2
+# Stage A reads the current piece and THREE preview slots. Four placements
+# advance the queue four times and the fourth piece comes out of hold, so the
+# letters it PLACES are the four leftovers -- but the closing swap also reads
+# bag3[0], in preview slot 2, because swapping for a piece of the same letter
+# produces an identical placement that cached_legal_locks deduplicates away.
+# A route filed at depth 2 is therefore served to seven boards and cannot
+# resolve its last target on one of them, and the runtime finds that out three
+# placements in: the commit-time check is on targets[0], so the route is
+# committed, plays three pieces, and then bails into a shape the chain cannot
+# use. Depth 3 keys it on 10,290 prefixes instead of 1,470 and every one of
+# them resolves.
+#
+# Nothing else had to change for it. The DFS enumerates locks on the board it
+# is given, so on a board whose bag3[0] collides it simply closes on a
+# different leftover -- measured over three keys and all seven heads: 21 of 21
+# build, replay, and leave bag3[0] in the buffer.
+_STAGE_A_PREVIEW_DEPTH = 3
+# Where bag3[0] sits in the landing's preview: hold, bag2[4], then
+# preview = bag2[5], bag2[6], bag3[0], bag3[1], bag3[2].
+_BAG3_HEAD_SLOT = 2
 # The budget. Measured against candidate_limit=32/max_states=60000: 0.550
 # against 0.567 conversion at 2.6x the speed, and a 29-second worst case
 # against 434. The worst case matters more than the mean for a sweep that has
@@ -124,7 +140,8 @@ def bag_orderings() -> tuple[str, ...]:
 
 
 def sweep_stage_a(
-    shapes: Sequence[int], limit: int | None = None, checkpoint=None
+    shapes: Sequence[int], limit: int | None = None, checkpoint=None,
+    start: int = 0,
 ) -> tuple:
     """One route per (landing hold, bag-2 tail) that can build a chosen shape.
 
@@ -150,29 +167,32 @@ def sweep_stage_a(
             raise RouteValidationError(
                 f"shape {mask} admits no four-piece tiling"
             )
-    keys = [(hold, tail) for hold in _PIECES for tail in tails()]
-    if limit:
-        keys = keys[:limit]
+    keys = [(hold, "".join(tail), head)
+            for hold in _PIECES for tail in tails() for head in _PIECES]
+    # A contiguous slice, so the 10,290 keys can be split across cores. The
+    # slice is part of the run and not of the key, so two slices never produce
+    # a route for the same key and a merge cannot double-count.
+    keys = keys[start:start + limit] if limit else keys[start:]
     started = time.time()
-    for index, (hold, tail) in enumerate(keys):
+    for index, (hold, tail, head) in enumerate(keys):
         if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
             clear_legal_locks_cache()
             print(f"  stage A: {index + 1}/{len(keys)} keys, {len(routes)} "
                   f"routes, {time.time() - started:.0f}s", flush=True)
         if checkpoint and index % _CHECKPOINT_INTERVAL == _CHECKPOINT_INTERVAL - 1:
             checkpoint(tuple(routes), index + 1)
-        board = _stage_board(tail[0], hold, "".join(tail[1:]), _LANDING_PHASE, 0)
+        board = _stage_board(tail[0], hold, tail[1:] + head, _LANDING_PHASE, 0)
         # Exactly the four leftovers, as a multiset. The queue advances on
         # every placement, so by the fourth the current piece is already
         # bag3[0]; without this the walk places it, the route depends on a
         # preview slot its declared depth says it never reads, and -- worse --
         # the boundary no longer holds bag3[0], which is what makes stage B
         # see all seven pieces of bag 3.
-        leftovers = Counter(hold + "".join(tail))
+        leftovers = Counter(hold + tail)
         for mask in shapes:
             found = build_stage_route(
                 board, mask_cells(mask), tilings[mask], filled=frozenset(),
-                name=f"leftover-a-{mask}-{hold}{''.join(tail)}",
+                name=f"leftover-a-{mask}-{hold}{tail}{head}",
                 locks=_STAGE_A_LOCKS, preview_depth=_STAGE_A_PREVIEW_DEPTH,
                 pieces=leftovers, final_uses_hold=True,
             )
@@ -199,6 +219,7 @@ def sweep_stage_a(
             per_shape[mask] += 1
             break
     coverage = {
+        "key_start": start,
         "keys_tested": len(keys),
         "keys_solved": len(routes),
         "rate": len(routes) / len(keys) if keys else 0.0,
@@ -225,7 +246,7 @@ def _validate_stage_a(route: PcRoute, board: Board, mask: int) -> None:
     # The boundary must hold bag3[0] and be at bag phase 2, because that is
     # what puts all seven pieces of bag 3 in view for stage B. Checked on the
     # board rather than argued from the piece multiset.
-    if landed.hold != observation.preview[_STAGE_A_PREVIEW_DEPTH]:
+    if landed.hold != observation.preview[_BAG3_HEAD_SLOT]:
         raise RouteValidationError(
             f"{route.name} does not leave bag3[0] in the buffer"
         )
@@ -359,6 +380,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--stage-b-path", default=None,
                         help="write the stage-B sweep here instead of the "
                              "committed library, for a concurrent run")
+    parser.add_argument("--key-start", type=int, default=0,
+                        help="first stage-A key to sweep, for a split run")
+    parser.add_argument("--stage-a-path", default=None,
+                        help="write the stage-A sweep here instead of the "
+                             "committed library, for a concurrent run")
+    parser.add_argument("--merge-a", nargs="*", default=None,
+                        help="merge these stage-A route files into the "
+                             "committed library and exit")
     parser.add_argument("--resume", action="store_true",
                         help="continue an interrupted stage-B sweep from its "
                              "checkpointed position")
@@ -367,6 +396,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                              "committed library and exit")
     args = parser.parse_args(argv)
     coverage = _coverage()
+
+    if args.merge_a is not None:
+        merged: dict[str, PcRoute] = {
+            route.name: route for route in _load(STAGE_A_PATH)
+        }
+        for path in args.merge_a:
+            for route in load_pc_routes_json(Path(path)):
+                merged[route.name] = route
+        routes = tuple(merged.values())
+        save_pc_routes_json(routes, STAGE_A_PATH)
+        coverage.setdefault("stage_a", {})["keys_solved"] = len(routes)
+        _write_coverage(coverage)
+        print(f"merged {len(routes)} stage-A routes over "
+              f"{len({r.start_mask for r in routes})} shapes")
+        return 0
 
     if args.merge is not None:
         merged: dict[tuple, PcRoute] = {}
@@ -395,16 +439,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if not shapes:
             raise SystemExit("--shapes is required for the stage-A sweep")
+        stage_a_path = (Path(args.stage_a_path) if args.stage_a_path
+                        else STAGE_A_PATH)
+
         def checkpoint_a(routes, done):
-            save_pc_routes_json(routes, STAGE_A_PATH)
+            save_pc_routes_json(routes, stage_a_path)
             print(f"    checkpoint: {len(routes)} routes at key {done}",
                   flush=True)
 
-        routes, stats = sweep_stage_a(shapes, args.keys, checkpoint_a)
-        save_pc_routes_json(routes, STAGE_A_PATH)
+        routes, stats = sweep_stage_a(
+            shapes, args.keys, checkpoint_a, args.key_start
+        )
+        save_pc_routes_json(routes, stage_a_path)
         stats["shapes"] = shapes
-        coverage["stage_a"] = stats
-        _write_coverage(coverage)
+        if stage_a_path == STAGE_A_PATH:
+            coverage["stage_a"] = stats
+            _write_coverage(coverage)
+        else:
+            stage_a_path.with_suffix(".stats.json").write_bytes(
+                json.dumps(stats, indent=2, sort_keys=True).encode()
+                + bytes([10])
+            )
         print(json.dumps(stats, indent=2, sort_keys=True))
         return 0
 

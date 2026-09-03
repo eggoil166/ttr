@@ -46,14 +46,26 @@ _PIECES = "IJLOSTZ"
 KEYS = [(hold, "".join(tail)) for hold in _PIECES for tail in tails()]
 
 
-def reach(mask: int, tiling_multisets: set[str]) -> tuple[list[str], int, float]:
-    """Keys this shape can be built from, plus how many were rejected on depth."""
+def reach(mask: int, tiling_multisets: set[str]) -> tuple[list[str], list[str], float]:
+    """Keys this shape builds from: those that pass the depth-2 probe, and all.
+
+    Two lists because the two answer different questions. ``emitted`` is what a
+    depth-2 stage-A library ships -- ``_validate_stage_a`` drops a route whose
+    closing swap collides with either of its two probe heads. ``built`` is what
+    a depth-3 library ships, because at depth 3 the key names bag3[0] and the
+    DFS, enumerating locks on the board it is given, simply closes on a
+    different leftover when the head collides.
+
+    ``built`` is therefore the honest reach and ``emitted`` a lower bound on
+    it. Both are recorded rather than one derived from the other, so the gap is
+    a measurement instead of an argument.
+    """
     cells = mask_cells(mask)
     tilings = multiset_tilings(cells, _STAGE_A_LOCKS)
     if not tilings:
-        return [], 0, 0.0
+        return [], [], 0.0
     found_keys: list[str] = []
-    rejected = 0
+    built_keys: list[str] = []
     started = time.time()
     tested = 0
     for index, (hold, tail) in enumerate(KEYS):
@@ -72,14 +84,14 @@ def reach(mask: int, tiling_multisets: set[str]) -> tuple[list[str], int, float]
         )
         if found is None:
             continue
+        built_keys.append(leftovers)
         try:
             _validate_stage_a(found[0], board, mask)
         except RouteValidationError:
-            rejected += 1
             continue
         found_keys.append(leftovers)
     clear_legal_locks_cache()
-    return found_keys, rejected, time.time() - started
+    return found_keys, built_keys, time.time() - started
 
 
 def main() -> int:
@@ -91,12 +103,12 @@ def main() -> int:
         if str(mask) in rows:
             continue
         multisets = set(multisets_of(universe.get(mask, 0)))
-        keys, rejected, seconds = reach(mask, multisets)
-        rows[str(mask)] = keys
+        keys, built, seconds = reach(mask, multisets)
+        rows[str(mask)] = {"emitted": keys, "built": built}
         out.write_bytes(json.dumps(rows).encode() + bytes([10]))
-        print(f"{mask}: {len(multisets)} multisets, {len(keys)}/1470 keys "
-              f"({len(keys) / 1470:.4f}), {rejected} depth-rejected, "
-              f"{seconds:.0f}s", flush=True)
+        print(f"{mask}: {len(multisets)} multisets, {len(keys)}/1470 emitted "
+              f"({len(keys) / 1470:.4f}), {len(built)} built "
+              f"({len(built) / 1470:.4f}), {seconds:.0f}s", flush=True)
     return 0
 
 

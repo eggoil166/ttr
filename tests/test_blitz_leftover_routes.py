@@ -13,6 +13,7 @@ from collections import Counter
 
 from build_chain_routes import build_stage_route, multiset_tilings
 from build_leftover_routes import (
+    _BAG3_HEAD_SLOT,
     _BOUNDARY_PHASE,
     _LANDING_PHASE,
     _STAGE_A_LOCKS,
@@ -111,7 +112,7 @@ class StageAConstraintTest(unittest.TestCase):
                 self.assertEqual(route_board_mask(landed), SHAPE)
                 self.assertNotEqual(
                     landed.hold,
-                    _route_observation(board).preview[_STAGE_A_PREVIEW_DEPTH],
+                    _route_observation(board).preview[_BAG3_HEAD_SLOT],
                 )
                 # And the constrained walk refuses it, which is the point.
                 _b, strict = self._build(
@@ -133,7 +134,7 @@ class StageAConstraintTest(unittest.TestCase):
             self.assertIsNotNone(landed)
             observation = _route_observation(board)
             self.assertEqual(
-                landed.hold, observation.preview[_STAGE_A_PREVIEW_DEPTH]
+                landed.hold, observation.preview[_BAG3_HEAD_SLOT]
             )
             self.assertEqual(
                 _route_observation(landed).next_queue_bag_index,
@@ -230,41 +231,84 @@ class DeclaredDepthMissesOneBagHeadTest(unittest.TestCase):
     and because it is invisible from any single board.
     """
 
-    def test_exactly_one_bag_head_breaks_a_validated_route(self) -> None:
+    def _broken_heads(self, hold, tail, depth, head=""):
+        """Bag heads a route built at ``depth`` cannot replay against."""
+        cells = mask_cells(SHAPE)
+        tilings = multiset_tilings(cells, _STAGE_A_LOCKS)
+        board = _stage_board(
+            tail[0], hold, tail[1:] + head, _LANDING_PHASE, 0
+        )
+        built = build_stage_route(
+            board, cells, tilings, filled=frozenset(), name="probe",
+            locks=_STAGE_A_LOCKS, preview_depth=depth,
+            pieces=Counter(hold + tail), final_uses_hold=True,
+        )
+        self.assertIsNotNone(built, "fixture no longer builds")
+        route = built[0]
+        broken = []
+        for probe_head in "IJLOSTZ":
+            probe = _stage_board(
+                tail[0], hold, tail[1:] + probe_head + "IJLOSTZ",
+                _LANDING_PHASE, 0,
+            )
+            landed = replay_route(probe, route)
+            if landed is None or route_board_mask(landed) != SHAPE:
+                broken.append(probe_head)
+        return route, broken
+
+    def test_at_depth_two_exactly_one_bag_head_breaks(self) -> None:
+        for hold, tail in BUILDS:
+            with self.subTest(key=hold + tail):
+                route, broken = self._broken_heads(hold, tail, 2)
+                # One, never none. A depth-2 key covers seven bag heads and the
+                # route answers six, so the library serves it to a board it
+                # cannot finish on.
+                self.assertEqual(len(broken), 1, f"{hold}{tail}: {broken}")
+                # And it is the letter the closing swap puts down, which makes
+                # the loss predictable rather than incidental.
+                self.assertEqual(broken[0], route.targets[-1].piece)
+                self.assertTrue(route.targets[-1].used_hold)
+
+    def test_the_two_probe_heads_do_not_catch_it(self) -> None:
+        """Why it was invisible: the validator probes two of the seven."""
         from build_leftover_routes import _validate_stage_a
 
         cells = mask_cells(SHAPE)
         tilings = multiset_tilings(cells, _STAGE_A_LOCKS)
-        checked = 0
+        survived = 0
         for hold, tail in BUILDS:
             board = _stage_board(tail[0], hold, tail[1:], _LANDING_PHASE, 0)
             built = build_stage_route(
                 board, cells, tilings, filled=frozenset(), name="probe",
-                locks=_STAGE_A_LOCKS, preview_depth=_STAGE_A_PREVIEW_DEPTH,
+                locks=_STAGE_A_LOCKS, preview_depth=2,
                 pieces=Counter(hold + tail), final_uses_hold=True,
             )
-            self.assertIsNotNone(built, "fixture no longer builds")
             route = built[0]
+            broken = self._broken_heads(hold, tail, 2)[1]
+            if set(broken) & {"I", "Z"}:
+                continue  # the two heads the validator does probe
+            survived += 1
             try:
                 _validate_stage_a(route, board, SHAPE)
-            except Exception:  # noqa: BLE001 - the validator's own rejection
-                continue
-            checked += 1
-            broken = []
+            except Exception as exc:  # noqa: BLE001
+                self.fail(f"{hold}{tail} rejected for the wrong reason: {exc}")
+        self.assertTrue(
+            survived, "no fixture route closes on a head the validator misses"
+        )
+
+    def test_at_depth_three_none_do(self) -> None:
+        """The fix, and it needed no change to the walk.
+
+        The DFS enumerates locks on the board it is given, so on a board whose
+        bag3[0] collides with the piece it would have swapped out it simply
+        closes on a different leftover instead.
+        """
+        for hold, tail in BUILDS:
             for head in "IJLOSTZ":
-                probe = _stage_board(
-                    tail[0], hold, tail[1:] + head + "IJLOSTZ",
-                    _LANDING_PHASE, 0,
-                )
-                landed = replay_route(probe, route)
-                if landed is None or route_board_mask(landed) != SHAPE:
-                    broken.append(head)
-            with self.subTest(key=hold + tail):
-                # One, never none: the validator's two probes are not the
-                # whole seven, so passing it is not the same as being portable.
-                self.assertEqual(len(broken), 1, f"{hold}{tail}: {broken}")
-                # And it is the letter the closing swap puts down, which is
-                # what makes the loss predictable rather than incidental.
-                self.assertEqual(broken[0], route.targets[-1].piece)
-                self.assertTrue(route.targets[-1].used_hold)
-        self.assertTrue(checked, "no fixture route survived the validator")
+                with self.subTest(key=hold + tail + head):
+                    route, broken = self._broken_heads(hold, tail, 3, head)
+                    self.assertNotIn(head, broken)
+                    self.assertEqual(
+                        _STAGE_A_PREVIEW_DEPTH, 3,
+                        "the sweep must file these at the depth they honour",
+                    )
