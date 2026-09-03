@@ -1,0 +1,352 @@
+"""Generate the per-leftover chain libraries: a second PC in 4 + 6.
+
+The opener lands on an empty board at bag phase 5 with four pieces left of bag
+2 -- what is in hold plus bag2[4:7]. The second perfect clear is those four plus
+six of bag 3, which is the structure the published second-PC tables use, and it
+splits at exactly one place:
+
+    landing      dealt 12, phase 5   hold H, current bag2[4],
+                                     preview bag2[5..6] + bag3[0..2]
+      stage A  4 locks   the four leftovers -> a 16-cell residue
+    boundary     dealt 16, phase 2   hold bag3[0], current bag3[1],
+                                     preview bag3[2..6]      <- ALL of bag 3
+      stage B  6 locks   six of bag 3 -> empty
+
+**Neither stage commits on hidden information.** Stage A places only the four
+leftovers, all visible at the landing; four placements later the hold plus
+current plus a five-deep preview is every piece of bag 3, so stage B chooses
+with nothing unseen. That is why the tables can key on the leftover multiset,
+and it is what makes a library able to capture nearly all of the ceiling.
+
+Stage A is a cell assignment -- it never clears a line, so its four placements
+are four real tetrominoes tiling the target shape. Stage B is NOT: it clears as
+it fills, and a lock placed after a clear occupies no tetromino-shaped set of
+the original region, so it is solved and not assigned.
+
+**Shapes are ranked by measured conversion, never by reachability or by tiling
+count.** Conversion spans 0.440 to 1.000 across shapes a tiling screen rates
+equally, and the most reachable shape in the candidate set is the worst
+converter in it. Tiling count shortlists; measurement ranks.
+
+    py -3 build_leftover_routes.py --shape <mask> [--orderings N]
+    py -3 build_leftover_routes.py --stage-a-only
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+from collections import Counter
+import json
+import statistics
+import sys
+import time
+from pathlib import Path
+from typing import Sequence
+
+from build_chain_routes import (
+    build_stage_route,
+    cells_to_mask,
+    multiset_tilings,
+    _stage_board,
+)
+from ttr.agent.blitz.patterns import (
+    PC_REGION_LINES,
+    PcRoute,
+    _route_observation,
+    load_pc_routes_json,
+    route_board_mask,
+    save_pc_routes_json,
+)
+from ttr.agent.blitz.route_exec import (
+    RouteValidationError,
+    board_is_empty,
+    replay_route,
+    target_from_lock,
+)
+from ttr.agent.blitz.rust_core import _replay_rust_locks, solve_rust_pc_boundary
+from ttr.agent.cost import DEFAULT_HANDLING
+from ttr.agent.input_planner import clear_legal_locks_cache
+from ttr.board import BOARD_COLS, Board
+from ttr.cli import _board_from_blitz_rust_boundary
+
+_PIECES = "IJLOSTZ"
+_LANDING_PHASE = 5
+_BOUNDARY_PHASE = 2
+_STAGE_A_LOCKS = 4
+_STAGE_B_LOCKS = 6
+# Stage A reads the current piece and two preview slots: four placements advance
+# the queue four times, and the fourth piece comes out of hold. Declaring the
+# depth keys it on 1470 prefixes instead of 308,700 five-deep previews.
+_STAGE_A_PREVIEW_DEPTH = 2
+# The budget. Measured against candidate_limit=32/max_states=60000: 0.550
+# against 0.567 conversion at 2.6x the speed, and a 29-second worst case
+# against 434. The worst case matters more than the mean for a sweep that has
+# to survive being interrupted.
+_CANDIDATE_LIMIT = 12
+_MAX_STATES = 12_000
+_CACHE_CLEAR_INTERVAL = 100
+
+STAGE_A_PATH = Path("data/blitz/pco_leftover_stage_a_routes.json")
+STAGE_B_PATH = Path("data/blitz/pco_leftover_stage_b_routes.json")
+COVERAGE_PATH = Path("data/blitz/pco_leftover_coverage.json")
+
+
+def mask_cells(mask: int) -> frozenset:
+    return frozenset(
+        (row, col)
+        for row in range(PC_REGION_LINES)
+        for col in range(BOARD_COLS)
+        if mask >> (row * BOARD_COLS + col) & 1
+    )
+
+
+def tails() -> tuple[tuple[str, ...], ...]:
+    """Every ordered three of the seven pieces: the tail of bag 2."""
+    return tuple(itertools.permutations(_PIECES, 3))
+
+
+def bag_orderings() -> tuple[str, ...]:
+    return tuple("".join(order) for order in itertools.permutations(_PIECES))
+
+
+def sweep_stage_a(shapes: Sequence[int], limit: int | None = None) -> tuple:
+    """One route per (landing hold, bag-2 tail) that can build a chosen shape.
+
+    Shapes are tried in the order given, which is descending measured
+    conversion, and the first that builds is emitted -- the runtime commits the
+    first candidate that resolves, so the choice has to be made here. It cannot
+    be made on the board: stage A commits at the landing, before bag 3's order
+    is known.
+
+    The four placements must be exactly the four leftovers. Nothing enforces
+    that directly; it falls out of the target shape being sixteen cells and the
+    walk placing four pieces into it with no clears, because the only pieces
+    reachable in four placements are hold plus bag2[4:7] -- and whichever of
+    them is not placed would leave the shape short.
+    """
+    routes: list[PcRoute] = []
+    per_shape: dict[int, int] = {mask: 0 for mask in shapes}
+    tilings = {mask: multiset_tilings(mask_cells(mask), _STAGE_A_LOCKS)
+               for mask in shapes}
+    for mask in shapes:
+        if not tilings[mask]:
+            raise RouteValidationError(
+                f"shape {mask} admits no four-piece tiling"
+            )
+    keys = [(hold, tail) for hold in _PIECES for tail in tails()]
+    if limit:
+        keys = keys[:limit]
+    started = time.time()
+    for index, (hold, tail) in enumerate(keys):
+        if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
+            clear_legal_locks_cache()
+            print(f"  stage A: {index + 1}/{len(keys)} keys, {len(routes)} "
+                  f"routes, {time.time() - started:.0f}s", flush=True)
+        board = _stage_board(tail[0], hold, "".join(tail[1:]), _LANDING_PHASE, 0)
+        # Exactly the four leftovers, as a multiset. The queue advances on
+        # every placement, so by the fourth the current piece is already
+        # bag3[0]; without this the walk places it, the route depends on a
+        # preview slot its declared depth says it never reads, and -- worse --
+        # the boundary no longer holds bag3[0], which is what makes stage B
+        # see all seven pieces of bag 3.
+        leftovers = Counter(hold + "".join(tail))
+        for mask in shapes:
+            found = build_stage_route(
+                board, mask_cells(mask), tilings[mask], filled=frozenset(),
+                name=f"leftover-a-{mask}-{hold}{''.join(tail)}",
+                locks=_STAGE_A_LOCKS, preview_depth=_STAGE_A_PREVIEW_DEPTH,
+                pieces=leftovers, final_uses_hold=True,
+            )
+            if found is None:
+                continue
+            route, _left = found
+            _validate_stage_a(route, board, mask)
+            routes.append(route)
+            per_shape[mask] += 1
+            break
+    coverage = {
+        "keys_tested": len(keys),
+        "keys_solved": len(routes),
+        "rate": len(routes) / len(keys) if keys else 0.0,
+        "per_shape": {str(k): v for k, v in per_shape.items()},
+        "seconds": round(time.time() - started, 1),
+    }
+    return tuple(routes), coverage
+
+
+def _validate_stage_a(route: PcRoute, board: Board, mask: int) -> None:
+    """Replay it, and check the preview depth it declares against real boards.
+
+    The depth claim is structural -- four targets advance the queue four times,
+    so the stage reads the current piece and two preview slots whatever it does
+    with hold -- but the library takes it literally and returns the route for
+    every board sharing the prefix, so it is checked against boards whose
+    unread slots differ.
+    """
+    landed = replay_route(board, route)
+    if landed is None or route_board_mask(landed) != mask:
+        raise RouteValidationError(f"{route.name} does not leave shape {mask}")
+    observation = route.start_observation
+    # The boundary must hold bag3[0] and be at bag phase 2, because that is
+    # what puts all seven pieces of bag 3 in view for stage B. Checked on the
+    # board rather than argued from the piece multiset.
+    if landed.hold != observation.preview[_STAGE_A_PREVIEW_DEPTH]:
+        raise RouteValidationError(
+            f"{route.name} does not leave bag3[0] in the buffer"
+        )
+    if _route_observation(landed).next_queue_bag_index != _BOUNDARY_PHASE:
+        raise RouteValidationError(f"{route.name} lands off bag phase 2")
+    head = "".join(observation.preview[:_STAGE_A_PREVIEW_DEPTH])
+    for tail in ("IJLOSTZ", "ZTSOLJI"):
+        probe = _stage_board(
+            observation.current, observation.hold, head + tail,
+            _LANDING_PHASE, 0,
+        )
+        landed = replay_route(probe, route)
+        if landed is None or route_board_mask(landed) != mask:
+            raise RouteValidationError(
+                f"{route.name} reads past preview slot "
+                f"{_STAGE_A_PREVIEW_DEPTH}"
+            )
+
+
+def sweep_stage_b(mask: int, orderings: Sequence[str]) -> tuple:
+    """Solve the six-lock finish for one shape, over bag-3 orderings.
+
+    Keyed on the whole ordering and not on a prefix: the six placements consume
+    six of the seven pieces of bag 3, so every one of them is in the key and
+    nothing collapses the way the opener's 840 prefixes do.
+
+    Solved rather than assigned. Stage B clears lines as it fills, and a lock
+    placed after a clear does not occupy a tetromino-shaped set of the original
+    region -- fourteen of twenty committed PCO completions contain such a lock
+    -- so exact cover over the free cells cannot enumerate these.
+    """
+    routes: list[PcRoute] = []
+    times: list[float] = []
+    started = time.time()
+    for index, bag3 in enumerate(orderings):
+        if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
+            clear_legal_locks_cache()
+            median = statistics.median(times)
+            print(f"  stage B {mask}: {index + 1}/{len(orderings)}, "
+                  f"{len(routes)} solved, median {median:.1f}s, "
+                  f"max {max(times):.1f}s, {time.time() - started:.0f}s",
+                  flush=True)
+        board = _board_from_blitz_rust_boundary(
+            bag3[1], bag3[0], bag3[2:] + _PIECES, _BOUNDARY_PHASE,
+            initial_mask=mask, mask_lines=PC_REGION_LINES,
+        )
+        clock = time.time()
+        result = solve_rust_pc_boundary(
+            current=bag3[1], hold=bag3[0], preview=bag3[2:],
+            bag_index=_route_observation(board).next_queue_bag_index,
+            initial_mask=mask, max_locks=_STAGE_B_LOCKS,
+            max_lines=PC_REGION_LINES,
+            candidate_limit=_CANDIDATE_LIMIT, max_states=_MAX_STATES,
+            signatures="any", include_soft_drop=True, use_cargo=False,
+        )
+        times.append(time.time() - clock)
+        for plan in result.plans:
+            bridged = _replay_rust_locks(
+                board, plan.locks, allow_hold=True,
+                handling=DEFAULT_HANDLING, include_soft_drop=True,
+            )
+            if bridged is None:
+                continue
+            final, locks = bridged
+            if not board_is_empty(final):
+                continue
+            route = PcRoute(
+                name=f"leftover-b-{mask}-{bag3}",
+                targets=tuple(target_from_lock(lock) for lock in locks),
+                start_observation=_route_observation(board),
+                start_mask=mask,
+            )
+            landed = replay_route(board, route)
+            if landed is None or not board_is_empty(landed):
+                raise RouteValidationError(f"{route.name} does not clear")
+            routes.append(route)
+            break
+    coverage = {
+        "shape": mask,
+        "orderings_tested": len(orderings),
+        "orderings_solved": len(routes),
+        "rate": len(routes) / len(orderings) if orderings else 0.0,
+        # Median and max, never a mean: this machine suspends between sessions
+        # and one suspended solve moved a mean from 10.0s to 131.4s.
+        "median_solve_s": round(statistics.median(times), 2) if times else 0.0,
+        "max_solve_s": round(max(times), 1) if times else 0.0,
+        "seconds": round(time.time() - started, 1),
+    }
+    return tuple(routes), coverage
+
+
+def _load(path: Path) -> tuple[PcRoute, ...]:
+    return load_pc_routes_json(path) if path.exists() else ()
+
+
+def _coverage() -> dict:
+    if COVERAGE_PATH.exists():
+        return json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
+    return {"schema": "ttr.blitz.pc_leftover_coverage.v1", "shapes": {}}
+
+
+def _write_coverage(coverage: dict) -> None:
+    payload = json.dumps(coverage, indent=2, sort_keys=True)
+    COVERAGE_PATH.write_bytes(payload.encode() + bytes([10]))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shape", type=int, default=None,
+                        help="sweep stage B for this residue mask, and merge "
+                             "it with whatever is already committed")
+    parser.add_argument("--shapes", default=None,
+                        help="comma-separated masks for the stage-A sweep, "
+                             "IN DESCENDING MEASURED CONVERSION -- the runtime "
+                             "commits the first that resolves")
+    parser.add_argument("--stage-a-only", action="store_true")
+    parser.add_argument("--orderings", type=int, default=None,
+                        help="truncate the stage-B key space, for a smoke run")
+    parser.add_argument("--keys", type=int, default=None,
+                        help="truncate the stage-A key space, for a smoke run")
+    args = parser.parse_args(argv)
+    coverage = _coverage()
+
+    if args.shapes or args.stage_a_only:
+        shapes = (
+            [int(v) for v in args.shapes.split(",")] if args.shapes
+            else [int(k) for k in coverage.get("stage_a", {}).get("shapes", [])]
+        )
+        if not shapes:
+            raise SystemExit("--shapes is required for the stage-A sweep")
+        routes, stats = sweep_stage_a(shapes, args.keys)
+        save_pc_routes_json(routes, STAGE_A_PATH)
+        stats["shapes"] = shapes
+        coverage["stage_a"] = stats
+        _write_coverage(coverage)
+        print(json.dumps(stats, indent=2, sort_keys=True))
+        return 0
+
+    if args.shape is None:
+        raise SystemExit("give --shape for a stage-B sweep, or --shapes for A")
+
+    orderings = bag_orderings()
+    if args.orderings:
+        orderings = orderings[:args.orderings]
+    routes, stats = sweep_stage_b(args.shape, orderings)
+    # Merged, not overwritten: one shape at a time is the point, so a run that
+    # is interrupted leaves the shapes already swept intact on disk.
+    kept = tuple(r for r in _load(STAGE_B_PATH) if r.start_mask != args.shape)
+    save_pc_routes_json(kept + routes, STAGE_B_PATH)
+    coverage.setdefault("shapes", {})[str(args.shape)] = stats
+    coverage["stage_b_routes"] = len(kept) + len(routes)
+    _write_coverage(coverage)
+    print(json.dumps(stats, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
