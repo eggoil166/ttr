@@ -1,0 +1,392 @@
+# Handoff: The Shape Cover, Enumerated — and a Stage-A Fault Worth a Seventh
+
+> **For the next agent.** Branch `chain-library`, worktree
+> `C:/Users/danie/ttr/.worktrees/chain-lib`, off `5354e1f`. Tests
+> `py -3 -m unittest`, NOT pytest. Never push, never merge.
+>
+> Reads on from `2026-08-29-blitz-mask-key-and-chain.md`, whose Part 11 left
+> stage-A coverage at 0.475 and named "more shapes" as the lever. It is the
+> lever. It is not the only thing that was wrong.
+
+## The one thing to read if you read nothing else
+
+**Stage A was filed at preview depth 2 and reads three slots.** Its closing
+swap reads `bag3[0]`, because swapping for a piece of the same letter produces
+an identical placement, `cached_legal_locks` deduplicates it, and no lock comes
+back with `used_hold` set. A depth-2 key covers seven values of `bag3[0]` and
+every route answers six of them.
+
+That is not a coverage miss. The runtime's commit-time check is on
+`targets[0]` only, so on the seventh the route **commits, plays three pieces,
+and bails** into a shape the chain cannot use — `route_bail`, mid-execution,
+with the board already three placements into a residue nothing will finish.
+
+`_validate_stage_a` did not catch it because it probes two bag heads,
+`IJLOSTZ` and `ZTSOLJI`: it drops the routes that close holding an `I` or a
+`Z` and emits the rest. Walking all seven shows one failure every time, and
+the failing letter is `targets[-1].piece`.
+
+Fixed at `68390b6`: `_STAGE_A_PREVIEW_DEPTH = 3`, keyed on 10,290 prefixes
+instead of 1,470. **Nothing else had to change.** The DFS enumerates locks on
+the board it is given, so where the head collides it closes on a different
+leftover instead — 21 of 21 over three keys and all seven heads build, replay,
+and leave `bag3[0]` in the buffer, and a seven-key smoke sweep solves 7/7 with
+zero depth rejections where the depth-2 sweep was rejecting a fifth to a
+quarter of everything it built.
+
+Pinned three ways in `DeclaredDepthMissesOneBagHeadTest`: at depth 2 exactly
+one head breaks and it is `targets[-1].piece`; the validator's two probes do
+not catch it; at depth 3 none break.
+
+**What it does to the record.** Part 11's 0.475 was measured by building a
+route against the landing's own board, which is a depth-**three** measurement.
+What the depth-2 library it was costing would have delivered is that times
+6/7, and on the seventh it would have mis-played rather than declined. The
+30% of games in that handoff is really about 26%, and the design it described
+should not have shipped as it stood.
+
+## Part 1 — the shape universe, enumerated instead of sampled
+
+`probe_constrained_reach.py` caps its frontier at 400 states a level, and
+**every landing it has ever run saturates that cap** — 400 shapes for all
+seventeen landings it reached, without exception. So its per-landing reach set
+is a biased 400-sample of something larger, sorted cleanest-first, and the
+"1858 distinct shapes across five landings" that motivated this work says more
+about the cap than about the structure. Read the other way, 1858 distinct out
+of 5x400 = 2000 slots says the *cleanest* 400 of different landings barely
+overlap, which would have argued the opposite conclusion just as badly.
+
+Neither reading is needed, because the universe is small enough to enumerate.
+Stage A never clears a line, so its four placements are four real tetrominoes
+tiling sixteen cells; a residue with a buried empty cell cannot be filled by a
+stage that only drops, and every shape the conversion screen has measured is
+flat. So the universe is the flat 16-cell masks — column heights 0..4 summing
+to 16 — that four tetrominoes can tile:
+
+    flat 16-cell masks                        587,400
+    tileable by four tetrominoes               82,414      <- the universe
+    complement tileable by six tetrominoes     55,605      <- convertible at all
+    complement admitting >= 50 such tilings    14,039      <- worth screening
+
+Six seconds, in `scratch/shape_universe.py`, memoised on the remaining cells
+with the multiset set held as an integer bitset.
+
+### The necessary condition, and what it is worth
+
+A landing can build a shape **only if** its four leftovers are one of that
+shape's tiling multisets. Exact, necessary, free over the whole universe — and
+it turns reach from something sampled through landings into something computed.
+It is not sufficient: order, hold and the closing swap still have to work out.
+Measured against the real thing over thirteen shapes, the realisation ratio is
+**0.767 pooled**, ranging 0.51 to 1.00 per shape. So it shortlists; it does not
+rank, and it never stands in for a build.
+
+### And the filter that was missing
+
+The two shapes the multiset cover ranked *first* converted **0/25 each**. Their
+24 free cells admit no six-tetromino tiling at all, and no bag-3 ordering
+repairs that. Every shape the screen has measured above zero has a tileable
+complement; the one with 51 tilings converts 0.440 against 0.48-1.00 for the
+ones at the 200 cap.
+
+The distinct-letter version of the same screen — "which of the seven pieces can
+this shape spare" — predicts conversion **not at all**: five shapes converting
+0.760 to 0.880 can spare nothing. Stage B clears as it fills and a lock placed
+after a clear occupies no tetromino-shaped set of the original region, so exact
+cover over the free cells is a screen with false negatives, not a model. Taken
+as a screen it earns its place. Taken as a model it does not, and `81753e5`
+already said so.
+
+## Part 2 — the landing sampler had a bias, and it is fixed
+
+Both earlier probes drew `rng.choice(setup_routes)` and read the bag-1 ordering
+off the route's name. Bag-1 orderings carry between **one and seven** setup
+routes each (816 have one, 24 have seven), so that draw weights an ordering by
+its route count. Everything weighted by "how often a real landing presents this
+leftover key" inherited it.
+
+`scratch/sample_landings.py` draws all five bags uniformly and rejects the
+orderings the library does not answer, which conditions on "the opener
+completed" and nothing else. It also re-measures the anchor for free:
+
+    600 landings from 846 bags = 0.7092
+    opener_pc_rate              0.690618858654573
+    z = 1.17                    consistent
+
+**`opener_pc_rate` did not move**, and no file under `ttr/` was touched on this
+branch — the whole diff is the generator, its tests, and `scratch/`.
+
+## Part 3 — the conversion screen, 34 shapes, and what it says about screening
+
+25 bag-3 orderings each at the sweep's own budget (`candidate_limit` 12,
+`max_states` 12,000), shuffled from a fixed seed so two shapes see the same
+orderings. Medians with the max beside them, because this machine suspends.
+
+Reproducibility first, since it decides how much weight the ranking carries:
+`1083389575680` re-measured **25/25**, and `1083372929536` re-measured
+**23/25**, both identical to their figures in the last handoff.
+
+    1.000  136498398208   1083389575680
+    0.960  1091987603456  1091978854528
+    0.920  136431279104   1083372929536
+    0.880  1091979575296  1035024073216
+    0.840  1098299473920
+    0.800  33318517763    1083389641216  1083388837904
+           1083372864256  1066193060608
+    0.760  136431300608   1091978887168
+    0.680  979126454272   1039255473152
+    0.600  1066192568416
+    0.520  1091450273824  1083372700160  545989427264
+    0.480  1083389214720
+    0.440  979126061056   136490028032   136431291392   1039255476224
+    0.360  1091979476992  1082852098064
+    0.320  1091920740352
+    0.000  136431294464   1091979083776  1083389558784  1083389165568
+
+**Four zeroes among shapes that passed the >= 50-tiling filter.** So the
+complement filter is a floor and not a ranking: it removes the shapes that
+cannot convert, and among the rest conversion still spans 0.000 to 1.000 with
+no proxy separating them. The screen is ~4 minutes a shape at this budget, six
+at a time on this machine, which is cheap enough that there is no case for
+picking on anything else.
+
+The warning in my brief was right and stronger than it reads. Ranked by
+landing-weighted reach alone the top two shapes in the whole universe are
+`1083389100032` and `1066193060224`, and **both convert 0/25**.
+
+## Part 4 — reach, measured exactly rather than sampled
+
+Stage A commits on an **empty** board, so what it can build depends only on the
+leftover key — the landing hold plus the three-piece bag-2 tail — and there are
+1470 of those. Reach is therefore a property of `(shape, key)` and can be
+computed once, over the whole key space, instead of being sampled through
+landings. A landing sample then only supplies the weights, which is what makes
+the sampler bias in Part 2 worth fixing and nothing else.
+
+`scratch/reach_matrix.py` does that, pre-filtering on the multiset condition —
+which removes about four keys in five before any board work — and accepting a
+key only if the route also passes `_validate_stage_a`, the bar `sweep_stage_a`
+emits at. About 2.3 seconds a key, four to fourteen minutes a shape, five at a
+time.
+
+It records two sets, because they answer different questions. **`emitted`** is
+what a depth-2 library ships. **`built`** is what a depth-3 library ships,
+since at depth 3 the key names `bag3[0]` and the DFS closes on a different
+leftover where the head would collide. Both are recorded so the gap is a
+measurement rather than an argument.
+
+### What depth 3 buys on top of not mis-playing
+
+The same matrix, re-run after the fix, over twenty shapes. `emitted` at depth 2
+against `built` at depth 3, per shape:
+
+    1091978854528    66 -> 100 keys   (+52%)
+    136498398208    136 -> 164 keys   (+21%)
+
+and the identity holds exactly: pass 1 reported 66 emitted with 34 rejected,
+and 66 + 34 = 100. So the depth-2 library was throwing away everything it built
+whose closing swap collided with `I` or `Z`, and depth 3 keeps all of it.
+
+The step from a route for one head to a route for all seven is the part worth
+checking rather than assuming, and it holds everywhere it has been looked at:
+**three keys x seven heads on `1083389575680`, and five more keys across four
+other shapes, all 7/7.** Where the head collides the DFS closes on a different
+leftover; it does not fail.
+
+## Part 5 — the coverage curve, and where it plateaus
+
+Greedy on the gain in **expected second PCs**, not on keys newly covered. The
+runtime tries shapes in descending conversion and commits the first that
+resolves, so a key reached by several converts at the best of them, and the
+step correctly pays a widely-reaching 0.000 shape nothing. Weights are the 600
+landings of Part 2; `covered` is the share of landings some shape reaches,
+`expected` is the share that then converts.
+
+    shapes       1      2      3      4      6      8     10     12     14     16
+    covered  0.260  0.397  0.483  0.540  0.680  0.770  0.818  0.833  0.838  0.842
+    expected 0.229  0.338  0.436  0.498  0.583  0.640  0.670  0.688  0.699  0.701
+
+The shipped seven, for comparison, cover 0.475 and expect 0.435.
+
+**It plateaus at about 0.84 covered and 0.70 expected, and it gets most of the
+way there by ten.** The marginal shape is worth four points of expectation at
+six, one and a half at ten, and two tenths at sixteen. At 9.8 hours a shape
+that is the whole answer to "how many": ten, and the eleventh onwards are
+optional.
+
+### The ceiling above the plateau, and why the gap is real
+
+The multiset necessary condition -- computable over the whole universe, since
+stage A's four placements are four real tetrominoes -- puts the ceiling far
+higher: over the same 600 landings, filtered to shapes whose complement admits
+at least 50 six-tetromino tilings, the greedy upper bound runs
+
+    shapes     1      2      3      4      5      6      7      8      9     10
+    ceiling  0.280  0.505  0.643  0.748  0.842  0.907  0.937  0.962  0.980  0.988
+
+The gap between 0.988 and 0.842 is not slack in the cover; it is the
+realisation ratio -- **0.767 pooled over thirteen shapes, 0.51 to 1.00
+individually** -- which is order, hold and the closing swap failing to work out
+on keys whose letters do tile the shape. It is a property of the constrained
+walk, not of the shape set, and no number of extra shapes removes it.
+
+### What is left uncovered, and it is one multiset
+
+16% of landings, and it is concentrated:
+
+    LOSZ  39/600   ILSZ 17   IJSZ 9   IJOZ 6   OSTZ 5   ILOZ 4   JLSZ 4  ...
+
+`LOSZ` alone is 6.5% of all landings. Eighteen shapes were shortlisted against
+that remainder (`scratch/round2_shapes.json`) and one was screened before the
+machine ran out of cores: `545989427264` converts **0.520** and its multisets
+cover half the remainder. Finishing that screen is the cheapest coverage left
+on the table -- worth perhaps four points of expectation -- and it is about
+ninety minutes of screening plus the reach matrix.
+
+## Part 6 — the revised projection
+
+Two numbers, because the depth fix changes both terms and it matters which one
+is being quoted.
+
+**As the design stood** — stage A at depth 2, seven shapes:
+
+    stage A covers                0.475 of landings
+    x measured stage-B rate       0.435
+    x the seventh it mis-plays    x 6/7
+    second PC, of games           0.257        (the handoff said 0.300)
+
+**With ten shapes at depth 3**, on measured reach and measured conversion:
+
+    stage A covers                ~0.85 of landings
+    expected after conversion     ~0.70
+    no depth penalty              (the key names bag3[0])
+    second PC, of games           ~0.48
+
+    against 0.257 for what was measured, and 0.017 for what ships today.
+
+The depth-3 reach numbers are the ones to lean on and they are still landing;
+ten of twenty shapes are in, and every one is at least as large as its depth-2
+figure -- `1091450273824` 68 -> 100 keys, `1083372864256` 100 -> 140,
+`1083389575680` 96 -> 124, `1083372929536` 192 -> 212, `1091979575296`
+213 -> 213 (it had no depth rejections to recover). So the ~0.85 above is the
+depth-2 cover's 0.842 plus whatever those recoveries are worth, and it is a
+floor rather than a projection.
+
+### What the sweep costs now
+
+    stage B, per shape   5040 orderings x 6.5 s median   9.1 machine-hours
+    ten shapes                                          ~91 machine-hours
+                          sliced eight ways                ~1.5 h wall a shape
+    stage A, depth 3     10,290 keys, ten shapes         ~12 machine-hours
+                          (49 without the multiset filter)
+    artefact             ~10 x 5040 x 6 targets + 4858 stage-A routes  ~40 MB
+
+**The bill did not go up when the shape count did.** It went up per shape and
+down per point: the last handoff costed 59 hours for six shapes buying 0.45 of
+games on a reach it had measured wrong; this is 103 hours for ten buying ~0.48
+on reach measured over the whole key space, with the seventh-of-landings
+mis-play removed. Ten shapes is roughly a day of wall clock on this machine at
+eight-way slicing, and the marginal shape after ten is worth two tenths of a
+point.
+
+## Part 7 — machinery, and how to drive it
+
+    scratch/shape_universe.py     the 82,414-shape universe, the tiling
+                                  multisets of each, and the complement filter
+    scratch/sample_landings.py    landings of the current opener, unbiased
+    scratch/pick_candidates.py    shortlist on the necessary condition
+    scratch/screen_shapes.py      conversion, 25 orderings, per shape
+    scratch/reach_matrix.py       exact reach over the 1470 keys, per shape
+    scratch/cover_joint.py        the curve, on measured reach x conversion
+
+    scratch/landings_current.json      600 landings, the weights
+    scratch/conversion_screen_v2.json  35 shapes measured
+    scratch/reach_depth2.json          35 reach rows, depth 2
+    scratch/candidate_shapes.json      the shortlist
+    scratch/round2_shapes.json         18 shortlisted against the remainder
+
+Sweeping, now that both stages slice:
+
+    # stage B, one shape across eight cores, ~1.5 h
+    for i in 0..7:
+      py -3 build_leftover_routes.py --shape <mask> \
+          --ordering-start $((i*630)) --orderings 630 \
+          --stage-b-path scratch/stageb/<mask>-$((i*630)).json
+    py -3 build_leftover_routes.py --merge scratch/stageb/<mask>-*.json
+
+    # stage A, all ten shapes, in descending measured conversion
+    py -3 build_leftover_routes.py --shapes <m1>,<m2>,... \
+        --key-start N --keys 1029 --stage-a-path scratch/stagea/N.json
+    py -3 build_leftover_routes.py --merge-a scratch/stagea/*.json
+
+Both are resumable and both checkpoint every fifty keys. `--resume` reads a
+position, not a set of solved names: an ordering with no solution leaves no
+route behind and would otherwise be retried on every resume forever.
+
+**Run them detached with `Start-Process`.** The harness kills ordinary
+background jobs, and this machine oversubscribes badly -- with 25 compute
+processes on 16 cores the stage-B median went from 6.5 s to 17 s and the full
+test suite died silently at 7.7 GB, twice. Count the `blitz_pc_core.exe`
+children too: every stage-B or conversion process has one, so six screens is
+twelve cores, not six.
+
+## Part 8 — the shape set, in emission order
+
+Emission order is descending measured conversion, because the runtime commits
+the first candidate that resolves. Sweep order should be the greedy order,
+because a partially swept library is only worth what its shapes cover alone.
+
+| # | shape | conversion | reach (d2/d3) | greedy rank |
+|---|---|---|---|---|
+| 1 | `136498398208`  | 1.000 | 136 / 164 | 3 |
+| 2 | `1083389575680` | 1.000 |  96 / 124 | 12 |
+| 3 | `1091978854528` | 0.960 |  66 / 100 | 4 |
+| 4 | `1083372929536` | 0.920 | 192 / 212 | 8 |
+| 5 | `136431279104`  | 0.920 | 180 / -   | 14 |
+| 6 | `1091979575296` | 0.880 | 213 / 213 | **1** |
+| 7 | `1035024073216` | 0.880 |  75 / -   | 13 |
+| 8 | `1066193060608` | 0.800 | 164 / 195 | 2 |
+| 9 | `1083388837904` | 0.800 |  95 / 127 | 5 |
+| 10| `1083372864256` | 0.800 | 100 / 140 | 11 |
+
+`1091987603456` (0.960, reach 144) has not had its depth-3 reach measured and
+belongs in the set on the depth-2 numbers; check it before finalising.
+
+## Concerns, in the order I would act on them
+
+1. **Nothing should ship until stage A is re-swept at depth 3.** The committed
+   `pco_leftover_stage_a_routes.json` is a depth-2 checkpoint from the stopped
+   sweep. On one landing in seven of everything it covers it commits, plays
+   three pieces, and bails. It is not wired into any runtime path today -- no
+   file under `ttr/` mentions it -- so nothing is broken right now, and that is
+   the only reason this is a concern rather than an incident.
+
+2. **The conversion figures are 25-sample.** The standard error at 0.8 is 8
+   points, which is wider than the gaps between the shapes ranked 5th to 10th.
+   The ranking that matters is coarse -- 1.000 against 0.480 -- and the sweep
+   itself measures the real rate over all 5040, so the first full shape is the
+   check: `1083389575680` screened 25/25 and its sweep is running at **2046 of
+   2060 orderings solved, 0.993**, which is the screen holding up at 82x the
+   sample.
+
+3. **The plateau is a property of the walk, not of the shortlist.** Coverage
+   stops at 0.84 while the necessary condition allows 0.99, and the difference
+   is a realisation ratio of 0.767. Do not spend more screening trying to close
+   that; the shapes that would close it are the S/Z-heavy remainder in Part 5,
+   and there are only about four points there.
+
+4. **The landing weights are one 600-landing sample.** 48 distinct leftover
+   multisets appear in it and seven of the 35 four-subsets do not appear at
+   all, so shapes serving those are invisible to this cover. A second sample
+   under a different seed would say how much of the shape ranking is sample
+   noise; I did not run one.
+
+5. **Two of my own numbers are single-source.** The realisation ratio 0.767 is
+   pooled over thirteen shapes with a per-shape spread of 0.51 to 1.00, and
+   "one head builds implies all seven build" rests on eight keys. Both are
+   consistent everywhere they have been looked at and neither has been stressed.
+
+6. **`probe_leftover_rate.py` and `probe_constrained_reach.py` are superseded**
+   and now misleading. The first builds a route against the landing's own board
+   and so measures depth-3 reach while the library shipped depth 2; the second
+   reports a frontier cap as a shape count. Neither should be quoted again.
