@@ -1,0 +1,247 @@
+{
+ "1035024073216": {
+  "max_s": 25.5,
+  "median_s": 14.6,
+  "rate": 0.88,
+  "solved": 22,
+  "tested": 25
+ },
+ "1039255473152": {
+  "max_s": 24.5,
+  "median_s": 16.9,
+  "rate": 0.68,
+  "solved": 17,
+  "tested": 25
+ },
+ "1039255476224": {
+  "max_s": 34.8,
+  "median_s": 17.0,
+  "rate": 0.44,
+  "solved": 11,
+  "tested": 25
+ },
+ "1066192568416": {
+  "max_s": 16.4,
+  "median_s": 4.5,
+  "rate": 0.6,
+  "solved": 15,
+  "tested": 25
+ },
+ "1066193060608": {
+  "max_s": 20.3,
+  "median_s": 10.1,
+  "rate": 0.8,
+  "solved": 20,
+  "tested": 25
+ },
+ "1069417005056": {
+  "max_s": 22.6,
+  "median_s": 14.2,
+  "rate": 0.96,
+  "solved": 24,
+  "tested": 25
+ },
+ "1082852098064": {
+  "max_s": 8.7,
+  "median_s": 2.2,
+  "rate": 0.36,
+  "solved": 9,
+  "tested": 25
+ },
+ "1083372700160": {
+  "max_s": 20.1,
+  "median_s": 10.1,
+  "rate": 0.52,
+  "solved": 13,
+  "tested": 25
+ },
+ "1083372864256": {
+  "max_s": 21.5,
+  "median_s": 9.9,
+  "rate": 0.8,
+  "solved": 20,
+  "tested": 25
+ },
+ "1083372929536": {
+  "max_s": 20.6,
+  "median_s": 11.6,
+  "rate": 0.92,
+  "solved": 23,
+  "tested": 25
+ },
+ "1083388837904": {
+  "max_s": 17.2,
+  "median_s": 6.5,
+  "rate": 0.8,
+  "solved": 20,
+  "tested": 25
+ },
+ "1083389165568": {
+  "max_s": 23.7,
+  "median_s": 9.2,
+  "rate": 0.0,
+  "solved": 0,
+  "tested": 25
+ },
+ "1083389214720": {
+  "max_s": 24.2,
+  "median_s": 12.1,
+  "rate": 0.48,
+  "solved": 12,
+  "tested": 25
+ },
+ "1083389558784": {
+  "max_s": 27.5,
+  "median_s": 12.5,
+  "rate": 0.0,
+  "solved": 0,
+  "tested": 25
+ },
+ "1083389575680": {
+  "max_s": 23.3,
+  "median_s": 9.5,
+  "rate": 1.0,
+  "solved": 25,
+  "tested": 25
+ },
+ "1083389641216": {
+  "max_s": 28.0,
+  "median_s": 12.6,
+  "rate": 0.8,
+  "solved": 20,
+  "tested": 25
+ },
+ "1091450273824": {
+  "max_s": 13.1,
+  "median_s": 6.0,
+  "rate": 0.52,
+  "solved": 13,
+  "tested": 25
+ },
+ "1091920740352": {
+  "max_s": 23.3,
+  "median_s": 9.4,
+  "rate": 0.32,
+  "solved": 8,
+  "tested": 25
+ },
+ "1091978854528": {
+  "max_s": 17.1,
+  "median_s": 10.8,
+  "rate": 0.96,
+  "solved": 24,
+  "tested": 25
+ },
+ "1091978887168": {
+  "max_s": 32.3,
+  "median_s": 16.2,
+  "rate": 0.76,
+  "solved": 19,
+  "tested": 25
+ },
+ "1091979083776": {
+  "max_s": 36.6,
+  "median_s": 17.7,
+  "rate": 0.0,
+  "solved": 0,
+  "tested": 25
+ },
+ "1091979476992": {
+  "max_s": 35.8,
+  "median_s": 19.7,
+  "rate": 0.36,
+  "solved": 9,
+  "tested": 25
+ },
+ "1091979575296": {
+  "max_s": 28.5,
+  "median_s": 17.4,
+  "rate": 0.88,
+  "solved": 22,
+  "tested": 25
+ },
+ "1091987603456": {
+  "max_s": 30.9,
+  "median_s": 17.4,
+  "rate": 0.96,
+  "solved": 24,
+  "tested": 25
+ },
+ "1098299473920": {
+  "max_s": 28.7,
+  "median_s": 13.0,
+  "rate": 0.84,
+  "solved": 21,
+  "tested": 25
+ },
+ "136431279104": {
+  "max_s": 34.7,
+  "median_s": 16.1,
+  "rate": 0.92,
+  "solved": 23,
+  "tested": 25
+ },
+ "136431291392": {
+  "max_s": 32.8,
+  "median_s": 18.8,
+  "rate": 0.44,
+  "solved": 11,
+  "tested": 25
+ },
+ "136431294464": {
+  "max_s": 33.2,
+  "median_s": 15.1,
+  "rate": 0.0,
+  "solved": 0,
+  "tested": 25
+ },
+ "136431300608": {
+  "max_s": 34.5,
+  "median_s": 15.1,
+  "rate": 0.76,
+  "solved": 19,
+  "tested": 25
+ },
+ "136490028032": {
+  "max_s": 29.4,
+  "median_s": 10.8,
+  "rate": 0.44,
+  "solved": 11,
+  "tested": 25
+ },
+ "136498398208": {
+  "max_s": 25.4,
+  "median_s": 17.6,
+  "rate": 1.0,
+  "solved": 25,
+  "tested": 25
+ },
+ "33318517763": {
+  "max_s": 19.7,
+  "median_s": 10.1,
+  "rate": 0.8,
+  "solved": 20,
+  "tested": 25
+ },
+ "545989427264": {
+  "max_s": 9.6,
+  "median_s": 4.0,
+  "rate": 0.52,
+  "solved": 13,
+  "tested": 25
+ },
+ "979126061056": {
+  "max_s": 37.7,
+  "median_s": 17.8,
+  "rate": 0.44,
+  "solved": 11,
+  "tested": 25
+ },
+ "979126454272": {
+  "max_s": 25.9,
+  "median_s": 15.1,
+  "rate": 0.68,
+  "solved": 17,
+  "tested": 25
+ }
+}

@@ -23,7 +23,7 @@ Every stage-A route also fails for exactly one bag3[0] letter -- the one it
 holds at its closing swap -- so a shape reached at depth 2 converts on only
 six of seven bags. That factor is applied here rather than left implicit.
 
-    py -3 scratch/cover_joint.py [landings-json] [emitted|built]
+    py -3 scratch/cover_joint.py [landings-json] [emitted|built|emitted-depth2]
 """
 from __future__ import annotations
 
@@ -58,13 +58,20 @@ def main() -> int:
     # the depth-2 emitted set; newer rows carry "built" as well. Reading the
     # older shape as emitted-only keeps the curve a LOWER bound rather than
     # silently mixing two definitions of reach.
+    # reach_out_* was swept while stage A still declared depth 2, so its rows
+    # are what a depth-2 library ships. built_out_* was swept after the fix and
+    # its rows are what a depth-3 one ships; where both have a shape the later
+    # one wins, which is why it is loaded second.
     field = sys.argv[2] if len(sys.argv) > 2 else "emitted"
     reach = {}
-    for key, value in load("scratch/reach_out_*.json").items():
-        if isinstance(value, dict):
-            reach[int(key)] = set(value.get(field) or value["emitted"])
-        else:
-            reach[int(key)] = set(value)
+    for pattern in ("scratch/reach_out_*.json", "scratch/built_out_*.json"):
+        if pattern.startswith("scratch/built") and field == "emitted-depth2":
+            continue
+        for key, value in load(pattern).items():
+            if isinstance(value, dict):
+                reach[int(key)] = set(value.get(field) or value["emitted"])
+            else:
+                reach[int(key)] = set(value)
     conversion = {int(k): v["rate"]
                   for k, v in load("scratch/conv_out_*.json").items()}
     shapes = sorted(set(reach) & set(conversion),
