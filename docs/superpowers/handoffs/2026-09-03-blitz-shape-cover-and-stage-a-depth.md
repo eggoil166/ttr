@@ -202,51 +202,58 @@ step correctly pays a widely-reaching 0.000 shape nothing. Weights are the 600
 landings of Part 2; `covered` is the share of landings some shape reaches,
 `expected` is the share that then converts.
 
-    shapes       1      2      3      4      6      8     10     12     14     16
-    covered  0.260  0.397  0.483  0.540  0.680  0.770  0.818  0.833  0.838  0.842
-    expected 0.229  0.338  0.436  0.498  0.583  0.640  0.670  0.688  0.699  0.701
+**At depth 2**, which is what the design as it stood would have shipped:
+
+    shapes       1      2      3      4      6      8     10     12     16
+    covered  0.260  0.397  0.483  0.540  0.680  0.770  0.818  0.833  0.842
+    expected 0.229  0.338  0.436  0.498  0.583  0.640  0.670  0.688  0.701
+
+It plateaus near 0.84 covered, and 16% of landings are left over -- S/Z-heavy
+leftovers, `LOSZ` alone 6.5% of all landings.
+
+**At depth 3**, the same shapes with reach re-measured after the fix:
+
+    shapes       1      2      3      4      6      8     10     12     16
+    covered  0.260  0.447  0.533  0.642  0.818  0.923  0.973  0.983  0.985
+    expected 0.229  0.408  0.512  0.598  0.708  0.773  0.804  0.818  0.827
+
+**The plateau is 0.985 covered and 0.827 expected, and ten shapes reach 0.973
+and 0.804 of it.** The eleventh is worth 0.8 points of expectation, the twelfth
+0.6, the sixteenth 0.2. Ten is the answer to "how many"; the rest are optional.
 
 The shipped seven, for comparison, cover 0.475 and expect 0.435.
 
-**It plateaus at about 0.84 covered and 0.70 expected, and it gets most of the
-way there by ten.** The marginal shape is worth four points of expectation at
-six, one and a half at ten, and two tenths at sixteen. At 9.8 hours a shape
-that is the whole answer to "how many": ten, and the eleventh onwards are
-optional.
+### The S/Z hole was a depth-2 artefact, not a shape gap
 
-### The ceiling above the plateau, and why the gap is real
+This is the cleanest single demonstration of what the depth fix is worth.
+`LOSZ` is the largest uncovered multiset at depth 2 -- 39 of 600 landings, 16
+distinct keys, and no shape in the shortlist reaching any of them. At depth 3,
+`1091978854528` reaches **all sixteen**. Its total reach goes 66 -> 100 keys,
+and the keys it recovers are exactly the ones its closing swap had been
+colliding on.
+
+After ten shapes the residue is seven singleton keys, one landing each.
+
+### The ceiling, and how much of it is now realised
 
 The multiset necessary condition -- computable over the whole universe, since
-stage A's four placements are four real tetrominoes -- puts the ceiling far
-higher: over the same 600 landings, filtered to shapes whose complement admits
-at least 50 six-tetromino tilings, the greedy upper bound runs
+stage A's four placements are four real tetrominoes -- gives, over the same
+600 landings and shapes whose complement admits at least 50 six-tetromino
+tilings:
 
     shapes     1      2      3      4      5      6      7      8      9     10
     ceiling  0.280  0.505  0.643  0.748  0.842  0.907  0.937  0.962  0.980  0.988
 
-The gap between 0.988 and 0.842 is not slack in the cover; it is the
-realisation ratio -- **0.767 pooled over thirteen shapes, 0.51 to 1.00
-individually** -- which is order, hold and the closing swap failing to work out
-on keys whose letters do tile the shape. It is a property of the constrained
-walk, not of the shape set, and no number of extra shapes removes it.
-
-### What is left uncovered, and it is one multiset
-
-16% of landings, and it is concentrated:
-
-    LOSZ  39/600   ILSZ 17   IJSZ 9   IJOZ 6   OSTZ 5   ILOZ 4   JLSZ 4  ...
-
-`LOSZ` alone is 6.5% of all landings. Eighteen shapes were shortlisted against
-that remainder (`scratch/round2_shapes.json`) and one was screened before the
-machine ran out of cores: `545989427264` converts **0.520** and its multisets
-cover half the remainder. Finishing that screen is the cheapest coverage left
-on the table -- worth perhaps four points of expectation -- and it is about
-ninety minutes of screening plus the reach matrix.
+At depth 2 the realisation ratio against that ceiling was **0.767 pooled** over
+thirteen shapes (0.51 to 1.00 individually) and the cover stopped fourteen
+points short of it. At depth 3 the cover lands on 0.973 against a ceiling of
+0.988: **the necessary condition is very nearly sufficient once `bag3[0]` is
+part of the key**, which is the same fact as the fix, seen from the other end.
 
 ## Part 6 — the revised projection
 
-Two numbers, because the depth fix changes both terms and it matters which one
-is being quoted.
+Two numbers, because the depth fix changes both terms and it matters which is
+being quoted.
 
 **As the design stood** — stage A at depth 2, seven shapes:
 
@@ -255,22 +262,21 @@ is being quoted.
     x the seventh it mis-plays    x 6/7
     second PC, of games           0.257        (the handoff said 0.300)
 
-**With ten shapes at depth 3**, on measured reach and measured conversion:
+**Ten shapes at depth 3**, on measured reach and measured conversion:
 
-    stage A covers                ~0.85 of landings
-    expected after conversion     ~0.70
-    no depth penalty              (the key names bag3[0])
-    second PC, of games           ~0.48
+    stage A covers                0.973 of landings
+    expected after conversion     0.804
+    x opener_pc_rate              0.690618858654573
+    second PC, of games           0.556
 
-    against 0.257 for what was measured, and 0.017 for what ships today.
+    sixteen shapes                0.571   (the plateau)
+    against                       0.257   for the design as it stood
+    against                       0.017   for what ships today
 
-The depth-3 reach numbers are the ones to lean on and they are still landing;
-ten of twenty shapes are in, and every one is at least as large as its depth-2
-figure -- `1091450273824` 68 -> 100 keys, `1083372864256` 100 -> 140,
-`1083389575680` 96 -> 124, `1083372929536` 192 -> 212, `1091979575296`
-213 -> 213 (it had no depth rejections to recover). So the ~0.85 above is the
-depth-2 cover's 0.842 plus whatever those recoveries are worth, and it is a
-floor rather than a projection.
+**Thirty-three times the shipped rate, and more than double what the 4+6
+library was going to deliver.** Both gains are real and separable: the shape
+cover carries 0.435 -> 0.804 of expectation, and the depth fix carries the 6/7
+and the S/Z hole.
 
 ### What the sweep costs now
 
@@ -279,15 +285,13 @@ floor rather than a projection.
                           sliced eight ways                ~1.5 h wall a shape
     stage A, depth 3     10,290 keys, ten shapes         ~12 machine-hours
                           (49 without the multiset filter)
-    artefact             ~10 x 5040 x 6 targets + 4858 stage-A routes  ~40 MB
+    artefact             ~10 x 5040 x 6 targets + ~4900 stage-A routes  ~40 MB
 
-**The bill did not go up when the shape count did.** It went up per shape and
-down per point: the last handoff costed 59 hours for six shapes buying 0.45 of
-games on a reach it had measured wrong; this is 103 hours for ten buying ~0.48
-on reach measured over the whole key space, with the seventh-of-landings
-mis-play removed. Ten shapes is roughly a day of wall clock on this machine at
-eight-way slicing, and the marginal shape after ten is worth two tenths of a
-point.
+**The bill per point went down.** The last handoff costed 59 hours for six
+shapes buying 0.45 of games on a reach it had measured wrong; this is 103 hours
+for ten buying 0.556 on reach measured exactly over the whole key space, with
+the seventh-of-landings mis-play removed. Ten shapes is about a day of wall
+clock on this machine at eight-way slicing.
 
 ## Part 7 — machinery, and how to drive it
 
@@ -330,27 +334,40 @@ test suite died silently at 7.7 GB, twice. Count the `blitz_pc_core.exe`
 children too: every stage-B or conversion process has one, so six screens is
 twelve cores, not six.
 
-## Part 8 — the shape set, in emission order
+## Part 8 — the shape set
 
-Emission order is descending measured conversion, because the runtime commits
-the first candidate that resolves. Sweep order should be the greedy order,
-because a partially swept library is only worth what its shapes cover alone.
+**Emission order is descending measured conversion**, because the runtime
+commits the first candidate that resolves. **Sweep order is the greedy order**,
+because a partly swept library is worth only what its swept shapes cover on
+their own.
 
-| # | shape | conversion | reach (d2/d3) | greedy rank |
-|---|---|---|---|---|
-| 1 | `136498398208`  | 1.000 | 136 / 164 | 3 |
-| 2 | `1083389575680` | 1.000 |  96 / 124 | 12 |
-| 3 | `1091978854528` | 0.960 |  66 / 100 | 4 |
-| 4 | `1083372929536` | 0.920 | 192 / 212 | 8 |
-| 5 | `136431279104`  | 0.920 | 180 / -   | 14 |
-| 6 | `1091979575296` | 0.880 | 213 / 213 | **1** |
-| 7 | `1035024073216` | 0.880 |  75 / -   | 13 |
-| 8 | `1066193060608` | 0.800 | 164 / 195 | 2 |
-| 9 | `1083388837904` | 0.800 |  95 / 127 | 5 |
-| 10| `1083372864256` | 0.800 | 100 / 140 | 11 |
+| emit | shape | conversion | reach d2 | reach d3 | sweep |
+|---|---|---|---|---|---|
+| 1 | `136498398208`  | 1.000 | 136 | 164 | 3 |
+| 2 | `1083389575680` | 1.000 |  96 | 124 | 15 |
+| 3 | `1091978854528` | 0.960 |  66 | 100 | **2** |
+| 4 | `1083372929536` | 0.920 | 192 | 212 | 8 |
+| 5 | `1091979575296` | 0.880 | 213 | 213 | **1** |
+| 6 | `1083372864256` | 0.800 | 100 | 140 | 4 |
+| 7 | `1083388837904` | 0.800 |  95 | 127 | 5 |
+| 8 | `136431300608`  | 0.760 | 214 | 252 | 10 |
+| 9 | `1091450273824` | 0.520 |  68 | 100 | 7 |
+| 10| `1083372700160` | 0.520 |  82 |  88 | 9 |
+| 11| `1083389214720` | 0.480 | 160 | 205 | 6 |
 
-`1091987603456` (0.960, reach 144) has not had its depth-3 reach measured and
-belongs in the set on the depth-2 numbers; check it before finalising.
+Eleven rather than ten because `1083389214720` and `1091450273824` earn their
+places on reach despite converting 0.48 and 0.52 -- they are the shapes that
+take coverage from 0.72 to 0.90 -- while `1083389575680` is the odd one out the
+other way: a 1.000 converter whose marginal value in a full set is **zero**,
+because every key it reaches is already reached by `136498398208`, which also
+converts 1.000. It is worth 0.147 of expectation as the FIRST shape swept and
+nothing as the fifteenth.
+
+`136431279104` (0.920, depth-2 reach 180) is the one shape in the shortlist
+whose depth-3 reach was not measured, and is the first to check if the set is
+widened. `1091987603456` (0.960, 164 at depth 3), `1035024073216` (0.880, 103)
+and `1066193060608` (0.800, 195) fall out of the eleven on marginal value
+rather than on merit, and any of them substitutes cleanly.
 
 ## Concerns, in the order I would act on them
 

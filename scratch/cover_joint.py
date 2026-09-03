@@ -34,7 +34,8 @@ import pathlib
 import sys
 
 OPENER_PC_RATE = 0.690618858654573
-# Every stage-A route ends on a swap, and the swap is unresolvable when bag3[0]
+# Applied only to the depth-2 reading. Every stage-A route ends on a swap, and
+# at depth 2 the swap is unresolvable when bag3[0]
 # shares a letter with the piece being swapped out: the swap then produces an
 # identical placement, cached_legal_locks deduplicates it, and no lock comes
 # back with used_hold set. Each route holds exactly one letter at that point,
@@ -106,9 +107,10 @@ def main() -> int:
         chosen.append(pick)
         covered = sum(w for k, w in weight.items() if best[k] > 0) / total
         expected = sum(w * best[k] for k, w in weight.items()) / total
+        survival = DEPTH2_SURVIVAL if field == "emitted-depth2" else 1.0
         print(f"{len(chosen):3d} {pick:>15} {conversion[pick]:6.3f} "
               f"{covered:8.3f} {expected:9.3f} "
-              f"{expected * DEPTH2_SURVIVAL * OPENER_PC_RATE:9.3f}")
+              f"{expected * survival * OPENER_PC_RATE:9.3f}")
     print(f"\nemission order (descending conversion): "
           f"{sorted(chosen, key=lambda m: -conversion[m])}")
     return 0
