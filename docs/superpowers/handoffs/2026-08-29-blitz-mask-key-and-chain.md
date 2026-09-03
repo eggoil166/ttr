@@ -1113,3 +1113,53 @@ family in the opener library, and it has now appeared twice.
 > invisible unless the max is inspected, and it is why an earlier pair of means
 > (41.6 s and 16.2 s) differed far more than their conversions justified. Use
 > the median, and print the max next to it.
+
+## Part 11 — the 4+6 library, measured: 30% of games, short of 45%
+
+Weighted by real landings rather than by the key space — the landing hold is
+far from uniform, so how often a *real* landing builds a shape is not how many
+of the 1470 keys do. 80 landings drawn the way the runtime produces them:
+
+    stage A covers               38/80 = 0.475
+    x measured stage-B rate              0.435 of landings
+    second PC, of games                  0.300
+
+**Against the 45% projected and the 37% the sweep was authorised on — short of
+both. And 18x the 1.7% we ship.**
+
+Conversion is not the constraint: the covered landings convert at
+0.435/0.475 = **0.916**, because the shape ranking works — the 1.000 shape is
+chosen 17 times of 38, and the four best account for 34 of them.
+
+### Why it came in short, and it is my error not the design's
+
+The 0.79 reach in Part 10 was measured on the **unconstrained** frontier, before
+I found that stage A must end on a swap to leave `bag3[0]` in the buffer. A walk
+allowed to spend `bag3[0]` reaches far more shapes than one that is not — and
+one that spends it destroys the property the whole structure rests on, since
+the boundary then no longer holds all seven pieces of bag 3.
+
+So the honest reach is **0.475, not 0.79**, and the projection follows it down.
+That is the fourth projection on this branch revised downward with a reason
+attached; the correction arrived from the validator, not from re-reading the
+argument.
+
+### Where the remaining gap is
+
+    stage A coverage    0.475   <- the binding constraint
+    stage B conversion  0.916   <- effectively solved
+
+The lever is **more shapes**, not better ones. Thirteen candidates were
+screened and seven emitted; the coverage curve was never measured against the
+*constrained* stage A, so the next thing worth doing is exactly what Part 10
+did wrongly — a cover on the constrained walk, which is now cheap because
+`probe_leftover_rate.py` measures coverage per landing directly.
+
+| family | stage A covers |
+|---|---|
+| block | 12/22 |
+| standard | 16/35 |
+| others | 10/23 |
+
+Block landings cover slightly better, which is consistent with their leftovers
+carrying a `T` more often, but the sample per family is too small to separate.
