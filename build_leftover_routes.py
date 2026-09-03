@@ -172,6 +172,17 @@ def sweep_stage_a(
             raise RouteValidationError(
                 f"shape {mask} admits no four-piece tiling"
             )
+    # The exact necessary condition, and it is free from the tilings already in
+    # hand. Stage A never clears, so its four placements ARE four tetrominoes
+    # tiling the shape: a key whose four leftovers are not one of the shape's
+    # tiling multisets cannot build it in any order, with any use of hold.
+    # Without this the walk is asked to prove that seven times over per key and
+    # the sweep costs 49 machine-hours over ten shapes instead of about twelve.
+    admits = {
+        mask: {"".join(sorted(piece for piece, _cells in tiling))
+               for tiling in tilings[mask]}
+        for mask in shapes
+    }
     keys = [(hold, "".join(tail), head)
             for hold in _PIECES for tail in tails() for head in _PIECES]
     # A contiguous slice, so the 10,290 keys can be split across cores. The
@@ -194,7 +205,10 @@ def sweep_stage_a(
         # the boundary no longer holds bag3[0], which is what makes stage B
         # see all seven pieces of bag 3.
         leftovers = Counter(hold + tail)
+        letters = "".join(sorted(hold + tail))
         for mask in shapes:
+            if letters not in admits[mask]:
+                continue
             found = build_stage_route(
                 board, mask_cells(mask), tilings[mask], filled=frozenset(),
                 name=f"leftover-a-{mask}-{hold}{tail}{head}",
