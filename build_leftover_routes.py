@@ -112,9 +112,14 @@ _MAX_STATES = 12_000
 _CACHE_CLEAR_INTERVAL = 10
 # Written to disk this often. A stage-B shape is seven to fourteen hours and
 # this project has been interrupted twelve times; a sweep that writes only at
-# the end turns any of them into a total loss. Checkpoints are merged the same
-# way a finished shape is, so a resumed run is not a special case.
-_CHECKPOINT_INTERVAL = 250
+# the end turns any of them into a total loss.
+#
+# 250 was too coarse to do that job. At ten to seventeen seconds an ordering it
+# is an hour between writes, and four sweeps stopped after 70 to 160 orderings
+# each had written NOTHING -- eight hundred solves lost because none of them
+# had reached its first checkpoint. Fifty is twelve writes across a six-hundred
+# ordering slice and the write is a few hundred kilobytes.
+_CHECKPOINT_INTERVAL = 50
 
 STAGE_A_PATH = Path("data/blitz/pco_leftover_stage_a_routes.json")
 STAGE_B_PATH = Path("data/blitz/pco_leftover_stage_b_routes.json")
@@ -380,6 +385,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--stage-b-path", default=None,
                         help="write the stage-B sweep here instead of the "
                              "committed library, for a concurrent run")
+    parser.add_argument("--ordering-start", type=int, default=0,
+                        help="first bag-3 ordering to sweep, for a split run")
     parser.add_argument("--key-start", type=int, default=0,
                         help="first stage-A key to sweep, for a split run")
     parser.add_argument("--stage-a-path", default=None,
@@ -466,7 +473,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.shape is None:
         raise SystemExit("give --shape for a stage-B sweep, or --shapes for A")
 
-    orderings = bag_orderings()
+    # Sliced the way stage A is, and for the same reason: one shape is 5040
+    # solves at seven to seventeen seconds, which is nine to twenty-four hours
+    # in one process and under two across a dozen. A slice is part of the run
+    # and not of the key, so two slices never answer the same ordering.
+    orderings = bag_orderings()[args.ordering_start:]
     if args.orderings:
         orderings = orderings[:args.orderings]
     # Merged, not overwritten: one shape at a time is the point, so a run that
@@ -507,6 +518,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         json.dumps({"shape": args.shape, "done": done + len(orderings)}).encode()
         + bytes([10])
     )
+    stats["ordering_start"] = args.ordering_start + done
     stats["orderings_tested"] += done
     stats["orderings_solved"] = len(kept) - len(
         [r for r in kept if r.start_mask != args.shape]
