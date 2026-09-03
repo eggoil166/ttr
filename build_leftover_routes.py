@@ -350,8 +350,43 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="truncate the stage-B key space, for a smoke run")
     parser.add_argument("--keys", type=int, default=None,
                         help="truncate the stage-A key space, for a smoke run")
+    # One shape is fourteen hours and the machine has sixteen cores, so shapes
+    # are swept concurrently. They cannot share an output file: each run reads
+    # the routes of the OTHER shapes once at the start and rewrites the whole
+    # file, so two concurrent runs would each drop the other's work. Sweeping
+    # to a per-shape file and merging afterwards makes that impossible rather
+    # than unlikely.
+    parser.add_argument("--stage-b-path", default=None,
+                        help="write the stage-B sweep here instead of the "
+                             "committed library, for a concurrent run")
+    parser.add_argument("--resume", action="store_true",
+                        help="continue an interrupted stage-B sweep from its "
+                             "checkpointed position")
+    parser.add_argument("--merge", nargs="*", default=None,
+                        help="merge these stage-B route files into the "
+                             "committed library and exit")
     args = parser.parse_args(argv)
     coverage = _coverage()
+
+    if args.merge is not None:
+        merged: dict[tuple, PcRoute] = {}
+        for route in _load(STAGE_B_PATH):
+            merged[(route.start_mask, route.name)] = route
+        for path in args.merge:
+            for route in load_pc_routes_json(Path(path)):
+                merged[(route.start_mask, route.name)] = route
+        routes = tuple(merged.values())
+        save_pc_routes_json(routes, STAGE_B_PATH)
+        for path in args.merge:
+            stats_path = Path(path).with_suffix(".stats.json")
+            if stats_path.exists():
+                stats = json.loads(stats_path.read_text(encoding="utf-8"))
+                coverage.setdefault("shapes", {})[str(stats["shape"])] = stats
+        coverage["stage_b_routes"] = len(routes)
+        _write_coverage(coverage)
+        print(f"merged {len(routes)} stage-B routes over "
+              f"{len({r.start_mask for r in routes})} shapes")
+        return 0
 
     if args.shapes or args.stage_a_only:
         shapes = (
@@ -382,18 +417,58 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Merged, not overwritten: one shape at a time is the point, so a run that
     # is interrupted leaves the shapes already swept intact on disk. Read once,
     # before the sweep, so a checkpoint does not re-read its own output.
-    kept = tuple(r for r in _load(STAGE_B_PATH) if r.start_mask != args.shape)
+    stage_b_path = Path(args.stage_b_path) if args.stage_b_path else STAGE_B_PATH
+    kept = tuple(r for r in _load(stage_b_path) if r.start_mask != args.shape)
+    # Resume where an interrupted run stopped. A shape is ten to fourteen
+    # hours and this project has been interrupted thirteen times; the
+    # checkpoint already saved the ROUTES, but without the position a resumed
+    # run re-solves every ordering it had already answered, which is the whole
+    # cost again. Orderings are swept in a fixed order, so a count is enough --
+    # and it has to be a count rather than the solved route names, because an
+    # ordering with no solution leaves no trace and would be retried forever.
+    progress = stage_b_path.with_suffix(".progress.json")
+    done = 0
+    if args.resume and progress.exists():
+        done = int(json.loads(progress.read_text(encoding="utf-8"))["done"])
+        solved = tuple(r for r in _load(stage_b_path)
+                       if r.start_mask == args.shape)
+        print(f"resuming {args.shape} at ordering {done} "
+              f"with {len(solved)} routes already solved")
+        kept = kept + solved
+        orderings = orderings[done:]
 
-    def checkpoint_b(routes, done):
-        save_pc_routes_json(kept + routes, STAGE_B_PATH)
-        print(f"    checkpoint: {len(routes)} routes at ordering {done}",
+    def checkpoint_b(routes, at):
+        save_pc_routes_json(kept + routes, stage_b_path)
+        progress.write_bytes(
+            json.dumps({"shape": args.shape, "done": done + at}).encode()
+            + bytes([10])
+        )
+        print(f"    checkpoint: {len(routes)} routes at ordering {done + at}",
               flush=True)
 
     routes, stats = sweep_stage_b(args.shape, orderings, checkpoint_b)
-    save_pc_routes_json(kept + routes, STAGE_B_PATH)
-    coverage.setdefault("shapes", {})[str(args.shape)] = stats
-    coverage["stage_b_routes"] = len(kept) + len(routes)
-    _write_coverage(coverage)
+    save_pc_routes_json(kept + routes, stage_b_path)
+    progress.write_bytes(
+        json.dumps({"shape": args.shape, "done": done + len(orderings)}).encode()
+        + bytes([10])
+    )
+    stats["orderings_tested"] += done
+    stats["orderings_solved"] = len(kept) - len(
+        [r for r in kept if r.start_mask != args.shape]
+    ) + len(routes)
+    stats["rate"] = (stats["orderings_solved"] / stats["orderings_tested"]
+                     if stats["orderings_tested"] else 0.0)
+    if stage_b_path == STAGE_B_PATH:
+        coverage.setdefault("shapes", {})[str(args.shape)] = stats
+        coverage["stage_b_routes"] = len(kept) + len(routes)
+        _write_coverage(coverage)
+    else:
+        # A concurrent run must not touch the shared coverage file either: it
+        # reads once and rewrites whole, so two of them lose an entry between
+        # them. --merge folds these sidecars back in.
+        stage_b_path.with_suffix(".stats.json").write_bytes(
+            json.dumps(stats, indent=2, sort_keys=True).encode() + bytes([10])
+        )
     print(json.dumps(stats, indent=2, sort_keys=True))
     return 0
 
