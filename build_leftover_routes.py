@@ -94,6 +94,11 @@ _MAX_STATES = 12_000
 # keys that is a process killed somewhere past the middle, and the sweep writes
 # only at the end.
 _CACHE_CLEAR_INTERVAL = 10
+# Written to disk this often. A stage-B shape is seven to fourteen hours and
+# this project has been interrupted twelve times; a sweep that writes only at
+# the end turns any of them into a total loss. Checkpoints are merged the same
+# way a finished shape is, so a resumed run is not a special case.
+_CHECKPOINT_INTERVAL = 250
 
 STAGE_A_PATH = Path("data/blitz/pco_leftover_stage_a_routes.json")
 STAGE_B_PATH = Path("data/blitz/pco_leftover_stage_b_routes.json")
@@ -118,7 +123,9 @@ def bag_orderings() -> tuple[str, ...]:
     return tuple("".join(order) for order in itertools.permutations(_PIECES))
 
 
-def sweep_stage_a(shapes: Sequence[int], limit: int | None = None) -> tuple:
+def sweep_stage_a(
+    shapes: Sequence[int], limit: int | None = None, checkpoint=None
+) -> tuple:
     """One route per (landing hold, bag-2 tail) that can build a chosen shape.
 
     Shapes are tried in the order given, which is descending measured
@@ -152,6 +159,8 @@ def sweep_stage_a(shapes: Sequence[int], limit: int | None = None) -> tuple:
             clear_legal_locks_cache()
             print(f"  stage A: {index + 1}/{len(keys)} keys, {len(routes)} "
                   f"routes, {time.time() - started:.0f}s", flush=True)
+        if checkpoint and index % _CHECKPOINT_INTERVAL == _CHECKPOINT_INTERVAL - 1:
+            checkpoint(tuple(routes), index + 1)
         board = _stage_board(tail[0], hold, "".join(tail[1:]), _LANDING_PHASE, 0)
         # Exactly the four leftovers, as a multiset. The queue advances on
         # every placement, so by the fourth the current piece is already
@@ -236,7 +245,9 @@ def _validate_stage_a(route: PcRoute, board: Board, mask: int) -> None:
             )
 
 
-def sweep_stage_b(mask: int, orderings: Sequence[str]) -> tuple:
+def sweep_stage_b(
+    mask: int, orderings: Sequence[str], checkpoint=None
+) -> tuple:
     """Solve the six-lock finish for one shape, over bag-3 orderings.
 
     Keyed on the whole ordering and not on a prefix: the six placements consume
@@ -259,6 +270,8 @@ def sweep_stage_b(mask: int, orderings: Sequence[str]) -> tuple:
                   f"{len(routes)} solved, median {median:.1f}s, "
                   f"max {max(times):.1f}s, {time.time() - started:.0f}s",
                   flush=True)
+        if checkpoint and index % _CHECKPOINT_INTERVAL == _CHECKPOINT_INTERVAL - 1:
+            checkpoint(tuple(routes), index + 1)
         board = _board_from_blitz_rust_boundary(
             bag3[1], bag3[0], bag3[2:] + _PIECES, _BOUNDARY_PHASE,
             initial_mask=mask, mask_lines=PC_REGION_LINES,
@@ -347,7 +360,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if not shapes:
             raise SystemExit("--shapes is required for the stage-A sweep")
-        routes, stats = sweep_stage_a(shapes, args.keys)
+        def checkpoint_a(routes, done):
+            save_pc_routes_json(routes, STAGE_A_PATH)
+            print(f"    checkpoint: {len(routes)} routes at key {done}",
+                  flush=True)
+
+        routes, stats = sweep_stage_a(shapes, args.keys, checkpoint_a)
         save_pc_routes_json(routes, STAGE_A_PATH)
         stats["shapes"] = shapes
         coverage["stage_a"] = stats
@@ -361,10 +379,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     orderings = bag_orderings()
     if args.orderings:
         orderings = orderings[:args.orderings]
-    routes, stats = sweep_stage_b(args.shape, orderings)
     # Merged, not overwritten: one shape at a time is the point, so a run that
-    # is interrupted leaves the shapes already swept intact on disk.
+    # is interrupted leaves the shapes already swept intact on disk. Read once,
+    # before the sweep, so a checkpoint does not re-read its own output.
     kept = tuple(r for r in _load(STAGE_B_PATH) if r.start_mask != args.shape)
+
+    def checkpoint_b(routes, done):
+        save_pc_routes_json(kept + routes, STAGE_B_PATH)
+        print(f"    checkpoint: {len(routes)} routes at ordering {done}",
+              flush=True)
+
+    routes, stats = sweep_stage_b(args.shape, orderings, checkpoint_b)
     save_pc_routes_json(kept + routes, STAGE_B_PATH)
     coverage.setdefault("shapes", {})[str(args.shape)] = stats
     coverage["stage_b_routes"] = len(kept) + len(routes)
