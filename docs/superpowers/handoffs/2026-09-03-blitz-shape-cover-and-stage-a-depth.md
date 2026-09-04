@@ -473,3 +473,35 @@ To finish them:
 Both globs are safe -- the sidecars beside each slice are filtered out -- and
 both stages resume with `--resume` from a position rather than from a set of
 solved names.
+
+## Part 10 — the chain composes, checked through the index
+
+Every projection on this branch that was measured through a generator call has
+come back down when it was finally looked up the way the runtime looks it up.
+So `scratch/probe_chain_library.py` asks the index instead: the landing board
+goes to `routes_for_board` on the stage-A library and the first candidate that
+replays is committed, the way `_commit_library_route` would; the residue goes
+to `routes_for_board` on the stage-B library and the chain counts only if that
+replays to an **empty** board.
+
+With stage A 15% swept and stage B 56% swept, over 120 landings:
+
+    stage A committed        24
+    built the swept shape     9
+    chained to a second PC    6
+    ordering not swept yet    3
+
+6 of 9 is 56% of orderings times a 1.000 conversion, which is what a
+half-finished stage B should give. **The two libraries compose, through the
+real index, on the real boards.** Re-run it when the sweeps finish; that is
+the number to believe, and the one that should be quoted instead of 0.556 if
+they disagree.
+
+> **One probe bug worth carrying, because it reads exactly like a broken
+> library.** The sampler records five preview slots, and bag 3 has four more
+> pieces the landing cannot see. Padding them with a fixed `IJLOSTZ` gives the
+> boundary a queue that is not a permutation of bag 3 at all, and the stage-B
+> library -- keyed on the whole seven-piece ordering -- then answers nothing.
+> That scored **0 of 8 chained**, and the first reading of it was "stage B is
+> broken". Completing bag 3 with the four letters `bag3[0..2]` does not use
+> gives 6 of 9.
