@@ -355,8 +355,8 @@ their own.
 
 | emit | shape | conversion | reach d2 | reach d3 | sweep |
 |---|---|---|---|---|---|
-| 1 | `136498398208`  | 1.000 | 136 | 164 | 3 |
-| 2 | `1083389575680` | 1.000 |  96 | 124 | 15 |
+| 1 | `1083389575680` | 1.000 |  96 | 124 | **done** |
+| 2 | `136498398208`  | 1.000 | 136 | 164 | 3 |
 | 3 | `1091978854528` | 0.960 |  66 | 100 | **2** |
 | 4 | `1083372929536` | 0.920 | 192 | 212 | 8 |
 | 5 | `1091979575296` | 0.880 | 213 | 213 | **1** |
@@ -374,6 +374,14 @@ other way: a 1.000 converter whose marginal value in a full set is **zero**,
 because every key it reaches is already reached by `136498398208`, which also
 converts 1.000. It is worth 0.147 of expectation as the FIRST shape swept and
 nothing as the fifteenth.
+
+The two 1.000 converters are interchangeable on expectation, and
+`1083389575680` is emitted first only because its stage B is the one that is
+finished: a library that commits a shape it cannot finish spends four
+placements to reach a residue and then bails. **While the sweep is partial, the
+emission order should put the swept shapes first** — that is a property of the
+sweep's progress, not of the shapes, and it should be re-sorted to descending
+conversion once all ten are in.
 
 `136431279104` (0.920, depth-2 reach 180) is the one shape in the shortlist
 whose depth-3 reach was not measured, and is the first to check if the set is
