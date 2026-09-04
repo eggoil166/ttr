@@ -521,13 +521,42 @@ samples peak working set so a death leaves evidence even though it leaves no
 summary. Mutation-tested against a stubbed child that prints and then
 `os._exit(137)`.
 
-**It is probably not the lock cache**, though I have not proved it.
-`_LEGAL_LOCKS_CACHE` is bounded at 2048 entries, and the generator sweeps that
-provoked it before run at 88 MB with the ten-key clear in place; the 7.7 GB is
-in the "rest" chunk, which runs whole games. `py -3 run_tests.py --peak` prints
-per-chunk peaks and will name the module — that is ten minutes someone should
-spend, because a suite that cannot be run whole is a suite whose green is
-worth less than it looks.
+**It is the lock cache, and it is measured.** Per-module peaks, one module a
+process:
+
+    tests.test_blitz_recovery_bench    4 tests   4617 MB
+    tests.test_agent_package          98 tests   2678 MB
+    tests.test_blitz_tuning            4 tests      2 MB
+    tests.test_blitz_value_eval       20 tests      2 MB
+
+Those two in one process are the 7.7 GB, and both run whole games through the
+recovery agent — the bot path, where the cache is deliberately not cleared.
+Then, one short recovery evaluation at three caps, one process per cap so the
+peak is honest rather than cumulative:
+
+     cap  entries  peak MB  seconds  score
+    2048      778     2313      127   7632
+     256      256      803      128   7632
+      32       32      125      130   7632
+
+Peak tracks the cap at **2.9 MB an entry**: bounding `_LEGAL_LOCKS_CACHE` in
+entries is bounding the wrong thing, exactly as it was for the sweep that
+reached 1.98 GB. And **the tighter cap is nearly free on this path — 2.4%, not
+the 18% on record** — because that 18% was for *clearing* the cache outright
+every N keys, which throws away the recent boards that are where the hits are,
+while a cap of 256 keeps them. The score is 7632 at all three caps.
+
+**Not applied here.** `_LEGAL_LOCKS_CACHE_MAX_ENTRIES` lives in `ttr/`, and "no
+file under `ttr/` was touched on this branch" is the cleanest available
+statement that the default path is inert. A memory fix worth 2.9x should not be
+smuggled in under a chain-library branch; it is recommended separately, with
+those numbers.
+
+**The sweeps were never at risk.** Seventeen workers total 2,968 MB — 85 to 90
+MB each — because both stages clear every ten keys and consecutive keys share
+no entries, the queue being part of the cache key. The clear is still free at
+seventeen workers for the same reason it was free at six: it is not amortising
+anything, so there is nothing for it to cost.
 
 ## What I would do next, in order
 
