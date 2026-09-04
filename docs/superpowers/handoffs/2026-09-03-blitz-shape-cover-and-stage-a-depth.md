@@ -369,6 +369,72 @@ widened. `1091987603456` (0.960, 164 at depth 3), `1035024073216` (0.880, 103)
 and `1066193060608` (0.800, 195) fall out of the eleven on marginal value
 rather than on merit, and any of them substitutes cleanly.
 
+## Part 9 — the sweeps, and a cross-check that they match the matrix
+
+Both stages are running, sliced, checkpointed and resumable, and both were left
+running rather than finished.
+
+**Stage B**, `1083389575680` (conversion 1.000), eight slices of 630:
+solving at **0.994** over the first 2,800 orderings, which is the 25-sample
+screen holding up at more than a hundred times the sample. Medians 7.1 to 16.8
+seconds a solve -- and one slice reported a **max of 25,183 seconds**, which is
+the machine suspending for seven hours in the middle of a solve and is exactly
+why the rule is medians with the max printed beside them.
+
+**Stage A** at depth 3, eleven shapes in emission order, four slices of 2,573.
+Its hit rate is the useful part, because it is an independent check on the
+whole analysis: the reach matrix predicts that these eleven shapes cover
+**1039 of 1470 keys = 0.707** of the key space, and the sweep -- running the
+real generator over real boards, at seven bag heads a key -- is emitting
+**0.665** over its first 1,560 keys. The two were measured by different code
+paths on different boards and they agree to four points, on a figure that has
+been wrong by fourteen twice on this branch.
+
+(Key-space coverage is 0.707 while landing coverage is 0.973: the landing
+distribution is concentrated on the keys the shapes serve, which is the whole
+reason the sampler bias in Part 2 was worth fixing.)
+
+To finish them:
+
+    py -3 build_leftover_routes.py --merge scratch/stageb/*.json
+    py -3 build_leftover_routes.py --merge-a scratch/stagea/*.json
+
+Both globs are safe -- the sidecars beside each slice are filtered out -- and
+both stages resume with `--resume` from a position rather than from a set of
+solved names.
+
+## Part 10 — the chain composes, checked through the index
+
+Every projection on this branch that was measured through a generator call has
+come back down when it was finally looked up the way the runtime looks it up.
+So `scratch/probe_chain_library.py` asks the index instead: the landing board
+goes to `routes_for_board` on the stage-A library and the first candidate that
+replays is committed, the way `_commit_library_route` would; the residue goes
+to `routes_for_board` on the stage-B library and the chain counts only if that
+replays to an **empty** board.
+
+With stage A 15% swept and stage B 56% swept, over 120 landings:
+
+    stage A committed        24
+    built the swept shape     9
+    chained to a second PC    6
+    ordering not swept yet    3
+
+6 of 9 is 56% of orderings times a 1.000 conversion, which is what a
+half-finished stage B should give. **The two libraries compose, through the
+real index, on the real boards.** Re-run it when the sweeps finish; that is
+the number to believe, and the one that should be quoted instead of 0.556 if
+they disagree.
+
+> **One probe bug worth carrying, because it reads exactly like a broken
+> library.** The sampler records five preview slots, and bag 3 has four more
+> pieces the landing cannot see. Padding them with a fixed `IJLOSTZ` gives the
+> boundary a queue that is not a permutation of bag 3 at all, and the stage-B
+> library -- keyed on the whole seven-piece ordering -- then answers nothing.
+> That scored **0 of 8 chained**, and the first reading of it was "stage B is
+> broken". Completing bag 3 with the four letters `bag3[0..2]` does not use
+> gives 6 of 9.
+
 ## Concerns, in the order I would act on them
 
 1. **Nothing should ship until stage A is re-swept at depth 3.** The committed
@@ -439,69 +505,3 @@ tests" line, because its absence is what a death looks like here.
 4. **Then, and only then, widen.** `136431279104` at depth 3, and the
    round-2 shortlist against whatever residue is left. It is worth about a
    point and a half and it is the last thing that is.
-
-## Part 9 — the sweeps, and a cross-check that they match the matrix
-
-Both stages are running, sliced, checkpointed and resumable, and both were left
-running rather than finished.
-
-**Stage B**, `1083389575680` (conversion 1.000), eight slices of 630:
-solving at **0.994** over the first 2,800 orderings, which is the 25-sample
-screen holding up at more than a hundred times the sample. Medians 7.1 to 16.8
-seconds a solve -- and one slice reported a **max of 25,183 seconds**, which is
-the machine suspending for seven hours in the middle of a solve and is exactly
-why the rule is medians with the max printed beside them.
-
-**Stage A** at depth 3, eleven shapes in emission order, four slices of 2,573.
-Its hit rate is the useful part, because it is an independent check on the
-whole analysis: the reach matrix predicts that these eleven shapes cover
-**1039 of 1470 keys = 0.707** of the key space, and the sweep -- running the
-real generator over real boards, at seven bag heads a key -- is emitting
-**0.665** over its first 1,560 keys. The two were measured by different code
-paths on different boards and they agree to four points, on a figure that has
-been wrong by fourteen twice on this branch.
-
-(Key-space coverage is 0.707 while landing coverage is 0.973: the landing
-distribution is concentrated on the keys the shapes serve, which is the whole
-reason the sampler bias in Part 2 was worth fixing.)
-
-To finish them:
-
-    py -3 build_leftover_routes.py --merge scratch/stageb/*.json
-    py -3 build_leftover_routes.py --merge-a scratch/stagea/*.json
-
-Both globs are safe -- the sidecars beside each slice are filtered out -- and
-both stages resume with `--resume` from a position rather than from a set of
-solved names.
-
-## Part 10 — the chain composes, checked through the index
-
-Every projection on this branch that was measured through a generator call has
-come back down when it was finally looked up the way the runtime looks it up.
-So `scratch/probe_chain_library.py` asks the index instead: the landing board
-goes to `routes_for_board` on the stage-A library and the first candidate that
-replays is committed, the way `_commit_library_route` would; the residue goes
-to `routes_for_board` on the stage-B library and the chain counts only if that
-replays to an **empty** board.
-
-With stage A 15% swept and stage B 56% swept, over 120 landings:
-
-    stage A committed        24
-    built the swept shape     9
-    chained to a second PC    6
-    ordering not swept yet    3
-
-6 of 9 is 56% of orderings times a 1.000 conversion, which is what a
-half-finished stage B should give. **The two libraries compose, through the
-real index, on the real boards.** Re-run it when the sweeps finish; that is
-the number to believe, and the one that should be quoted instead of 0.556 if
-they disagree.
-
-> **One probe bug worth carrying, because it reads exactly like a broken
-> library.** The sampler records five preview slots, and bag 3 has four more
-> pieces the landing cannot see. Padding them with a fixed `IJLOSTZ` gives the
-> boundary a queue that is not a permutation of bag 3 at all, and the stage-B
-> library -- keyed on the whole seven-piece ordering -- then answers nothing.
-> That scored **0 of 8 chained**, and the first reading of it was "stage B is
-> broken". Completing bag 3 with the four letters `bag3[0..2]` does not use
-> gives 6 of 9.
