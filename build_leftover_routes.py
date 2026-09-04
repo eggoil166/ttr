@@ -368,6 +368,19 @@ def _load(path: Path) -> tuple[PcRoute, ...]:
     return load_pc_routes_json(path) if path.exists() else ()
 
 
+def _route_files(paths: Sequence[str]) -> list[Path]:
+    """The route files among ``paths``, dropping the sidecars beside them.
+
+    A slice writes ``<name>.json`` next to ``<name>.progress.json`` and
+    ``<name>.stats.json``, so the obvious ``--merge scratch/stageb/*.json``
+    hands all three to the loader and dies on "unsupported PC route data
+    schema". Filtering here rather than asking the caller to write a cleverer
+    glob, because the obvious glob is the one that will be used.
+    """
+    return [Path(p) for p in paths
+            if not Path(p).name.endswith((".progress.json", ".stats.json"))]
+
+
 def _coverage() -> dict:
     if COVERAGE_PATH.exists():
         return json.loads(COVERAGE_PATH.read_text(encoding="utf-8"))
@@ -425,8 +438,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         merged: dict[str, PcRoute] = {
             route.name: route for route in _load(STAGE_A_PATH)
         }
-        for path in args.merge_a:
-            for route in load_pc_routes_json(Path(path)):
+        for path in _route_files(args.merge_a):
+            for route in load_pc_routes_json(path):
                 merged[route.name] = route
         routes = tuple(merged.values())
         save_pc_routes_json(routes, STAGE_A_PATH)
@@ -440,13 +453,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         merged: dict[tuple, PcRoute] = {}
         for route in _load(STAGE_B_PATH):
             merged[(route.start_mask, route.name)] = route
-        for path in args.merge:
-            for route in load_pc_routes_json(Path(path)):
+        for path in _route_files(args.merge):
+            for route in load_pc_routes_json(path):
                 merged[(route.start_mask, route.name)] = route
         routes = tuple(merged.values())
         save_pc_routes_json(routes, STAGE_B_PATH)
-        for path in args.merge:
-            stats_path = Path(path).with_suffix(".stats.json")
+        for path in _route_files(args.merge):
+            stats_path = path.with_suffix(".stats.json")
             if stats_path.exists():
                 stats = json.loads(stats_path.read_text(encoding="utf-8"))
                 coverage.setdefault("shapes", {})[str(stats["shape"])] = stats
