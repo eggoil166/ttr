@@ -369,32 +369,40 @@ widened. `1091987603456` (0.960, 164 at depth 3), `1035024073216` (0.880, 103)
 and `1066193060608` (0.800, 195) fall out of the eleven on marginal value
 rather than on merit, and any of them substitutes cleanly.
 
-## Part 9 — the sweeps, and a cross-check that they match the matrix
+## Part 9 — the sweeps: one shape finished, and a cross-check on the rest
 
-Both stages are running, sliced, checkpointed and resumable, and both were left
-running rather than finished.
+### Stage B, `1083389575680` — finished and committed
 
-**Stage B**, `1083389575680` (conversion 1.000), eight slices of 630:
-solving at **0.994** over the first 2,800 orderings, which is the 25-sample
-screen holding up at more than a hundred times the sample. Medians 7.1 to 16.8
-seconds a solve -- and one slice reported a **max of 25,183 seconds**, which is
-the machine suspending for seven hours in the middle of a solve and is exactly
-why the rule is medians with the max printed beside them.
+The best converter in the screen, and the first shape of the ten. Eight slices
+of 630 bag-3 orderings, merged, measured over the whole key space:
 
-**Stage A** at depth 3, eleven shapes in emission order, four slices of 2,573.
-Its hit rate is the useful part, because it is an independent check on the
-whole analysis: the reach matrix predicts that these eleven shapes cover
+    5020 / 5040 = 0.9960          against a 25-sample screen of 1.000
+    slice medians 7.5 - 12.6 s    max 28,629 s
+
+**That max is the machine suspending mid-solve**, not a hard ordering, and it
+is the fourth time on this branch that reading a mean would have costed the
+sweep at four thousand times its real price. Medians, with the max beside them.
+
+The screen holding up at two hundred times its sample is the first real
+evidence on this branch that a 25-ordering conversion screen ranks shapes
+honestly rather than luckily. It is one shape; the next will say more.
+
+`1091979575296` (the greedy first pick) is sweeping now, at an 11.4 s median.
+
+### Stage A, depth 3 — 15% swept, and it agrees with the matrix
+
+Eleven shapes in emission order, four slices. Its hit rate is an independent
+check on the whole analysis: the reach matrix predicts these eleven cover
 **1039 of 1470 keys = 0.707** of the key space, and the sweep -- running the
-real generator over real boards, at seven bag heads a key -- is emitting
-**0.665** over its first 1,560 keys. The two were measured by different code
-paths on different boards and they agree to four points, on a figure that has
-been wrong by fourteen twice on this branch.
+real generator over real boards, at seven bag heads a key -- emitted **0.665**
+over its first 1,560 keys. Different code paths, different boards, agreeing to
+four points on a figure that has been wrong by fourteen twice on this branch.
 
 (Key-space coverage is 0.707 while landing coverage is 0.973: the landing
-distribution is concentrated on the keys the shapes serve, which is the whole
+distribution is concentrated on the keys these shapes serve, which is the whole
 reason the sampler bias in Part 2 was worth fixing.)
 
-To finish them:
+To finish either:
 
     py -3 build_leftover_routes.py --merge scratch/stageb/*.json
     py -3 build_leftover_routes.py --merge-a scratch/stagea/*.json
@@ -413,18 +421,20 @@ replays is committed, the way `_commit_library_route` would; the residue goes
 to `routes_for_board` on the stage-B library and the chain counts only if that
 replays to an **empty** board.
 
-With stage A 15% swept and stage B 56% swept, over 120 landings:
+With stage A 15% swept and stage B finished for one shape, over 200 landings:
 
-    stage A committed        24
-    built the swept shape     9
-    chained to a second PC    6
-    ordering not swept yet    3
+    stage A committed        42
+    built the swept shape    12
+    chained to a second PC   12
+    stage-B miss              0
 
-6 of 9 is 56% of orderings times a 1.000 conversion, which is what a
-half-finished stage B should give. **The two libraries compose, through the
-real index, on the real boards.** Re-run it when the sweeps finish; that is
-the number to believe, and the one that should be quoted instead of 0.556 if
-they disagree.
+**Twelve of twelve.** The shape's stage-B library answered every ordering it
+was asked and the chain closed every time, through the real index on real
+boards. Overall coverage is 0.210 only because stage A is 15% swept; its own
+reach matrix puts it at 0.973 of landings when finished.
+
+Re-run this when the sweeps finish. It is the number to believe, and the one to
+quote instead of 0.556 if the two ever disagree.
 
 > **One probe bug worth carrying, because it reads exactly like a broken
 > library.** The sampler records five preview slots, and bag 3 has four more
