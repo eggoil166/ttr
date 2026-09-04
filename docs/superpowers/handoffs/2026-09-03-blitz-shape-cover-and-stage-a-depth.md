@@ -439,3 +439,37 @@ tests" line, because its absence is what a death looks like here.
 4. **Then, and only then, widen.** `136431279104` at depth 3, and the
    round-2 shortlist against whatever residue is left. It is worth about a
    point and a half and it is the last thing that is.
+
+## Part 9 — the sweeps, and a cross-check that they match the matrix
+
+Both stages are running, sliced, checkpointed and resumable, and both were left
+running rather than finished.
+
+**Stage B**, `1083389575680` (conversion 1.000), eight slices of 630:
+solving at **0.994** over the first 2,800 orderings, which is the 25-sample
+screen holding up at more than a hundred times the sample. Medians 7.1 to 16.8
+seconds a solve -- and one slice reported a **max of 25,183 seconds**, which is
+the machine suspending for seven hours in the middle of a solve and is exactly
+why the rule is medians with the max printed beside them.
+
+**Stage A** at depth 3, eleven shapes in emission order, four slices of 2,573.
+Its hit rate is the useful part, because it is an independent check on the
+whole analysis: the reach matrix predicts that these eleven shapes cover
+**1039 of 1470 keys = 0.707** of the key space, and the sweep -- running the
+real generator over real boards, at seven bag heads a key -- is emitting
+**0.665** over its first 1,560 keys. The two were measured by different code
+paths on different boards and they agree to four points, on a figure that has
+been wrong by fourteen twice on this branch.
+
+(Key-space coverage is 0.707 while landing coverage is 0.973: the landing
+distribution is concentrated on the keys the shapes serve, which is the whole
+reason the sampler bias in Part 2 was worth fixing.)
+
+To finish them:
+
+    py -3 build_leftover_routes.py --merge scratch/stageb/*.json
+    py -3 build_leftover_routes.py --merge-a scratch/stagea/*.json
+
+Both globs are safe -- the sidecars beside each slice are filtered out -- and
+both stages resume with `--resume` from a position rather than from a set of
+solved names.
