@@ -458,11 +458,38 @@ def main(argv: Sequence[str] | None = None) -> int:
                 merged[(route.start_mask, route.name)] = route
         routes = tuple(merged.values())
         save_pc_routes_json(routes, STAGE_B_PATH)
+        # Slice stats have to be ADDED UP, not assigned. Writing each sidecar
+        # into coverage["shapes"][shape] leaves whichever file the glob yielded
+        # last, so a shape swept in eight slices was recorded as "625/630" --
+        # one eighth of itself, indistinguishable from a shape that had barely
+        # been started.
+        totals: dict[str, dict] = {}
         for path in _route_files(args.merge):
             stats_path = path.with_suffix(".stats.json")
-            if stats_path.exists():
-                stats = json.loads(stats_path.read_text(encoding="utf-8"))
-                coverage.setdefault("shapes", {})[str(stats["shape"])] = stats
+            if not stats_path.exists():
+                continue
+            stats = json.loads(stats_path.read_text(encoding="utf-8"))
+            row = totals.setdefault(str(stats["shape"]), {
+                "shape": stats["shape"], "orderings_tested": 0,
+                "orderings_solved": 0, "slices": 0,
+                "median_solve_s": [], "max_solve_s": 0.0, "seconds": 0.0,
+            })
+            row["orderings_tested"] += stats["orderings_tested"]
+            row["orderings_solved"] += stats["orderings_solved"]
+            row["slices"] += 1
+            row["median_solve_s"].append(stats["median_solve_s"])
+            row["max_solve_s"] = max(row["max_solve_s"], stats["max_solve_s"])
+            row["seconds"] += stats["seconds"]
+        for shape, row in totals.items():
+            medians = sorted(row.pop("median_solve_s"))
+            # The slice medians, not a median of them: they are what the sweep
+            # actually saw, and the spread across slices is the useful part.
+            row["median_solve_s_min"] = medians[0]
+            row["median_solve_s_max"] = medians[-1]
+            row["rate"] = (row["orderings_solved"] / row["orderings_tested"]
+                           if row["orderings_tested"] else 0.0)
+            row["seconds"] = round(row["seconds"], 1)
+            coverage.setdefault("shapes", {})[shape] = row
         coverage["stage_b_routes"] = len(routes)
         _write_coverage(coverage)
         print(f"merged {len(routes)} stage-B routes over "
