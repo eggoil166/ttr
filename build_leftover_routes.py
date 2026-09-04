@@ -188,7 +188,10 @@ def sweep_stage_a(
     # A contiguous slice, so the 10,290 keys can be split across cores. The
     # slice is part of the run and not of the key, so two slices never produce
     # a route for the same key and a merge cannot double-count.
-    keys = keys[start:start + limit] if limit else keys[start:]
+    # ``limit is not None``, not ``limit``: a resumed run that has already
+    # finished its slice computes a limit of zero, and a falsy test turns that
+    # into "sweep everything from here to the end of the key space".
+    keys = keys[start:] if limit is None else keys[start:start + limit]
     started = time.time()
     for index, (hold, tail, head) in enumerate(keys):
         if index % _CACHE_CLEAR_INTERVAL == _CACHE_CLEAR_INTERVAL - 1:
@@ -462,16 +465,40 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SystemExit("--shapes is required for the stage-A sweep")
         stage_a_path = (Path(args.stage_a_path) if args.stage_a_path
                         else STAGE_A_PATH)
+        # The same position file stage B keeps, for the same reason: three
+        # hours of keys, and a key with no route leaves nothing behind to
+        # infer a position from.
+        progress_a = stage_a_path.with_suffix(".progress.json")
+        start = args.key_start
+        keys = args.keys
+        kept_a: tuple[PcRoute, ...] = ()
+        if args.resume and progress_a.exists():
+            state = json.loads(progress_a.read_text(encoding="utf-8"))
+            kept_a = _load(stage_a_path)
+            if keys is not None:
+                keys -= state["done"] - args.key_start
+            start = state["done"]
+            print(f"resuming stage A at key {start} with {len(kept_a)} routes")
+            if keys is not None and keys <= 0:
+                print("slice already complete")
+                return 0
 
         def checkpoint_a(routes, done):
-            save_pc_routes_json(routes, stage_a_path)
-            print(f"    checkpoint: {len(routes)} routes at key {done}",
-                  flush=True)
+            save_pc_routes_json(kept_a + routes, stage_a_path)
+            progress_a.write_bytes(
+                json.dumps({"done": start + done}).encode() + bytes([10])
+            )
+            print(f"    checkpoint: {len(kept_a) + len(routes)} routes at key "
+                  f"{start + done}", flush=True)
 
-        routes, stats = sweep_stage_a(
-            shapes, args.keys, checkpoint_a, args.key_start
-        )
+        routes, stats = sweep_stage_a(shapes, keys, checkpoint_a, start)
+        routes = kept_a + routes
         save_pc_routes_json(routes, stage_a_path)
+        progress_a.write_bytes(
+            json.dumps({"done": start + (keys if keys else 10290 - start)}
+                       ).encode() + bytes([10])
+        )
+        stats["keys_solved"] = len(routes)
         stats["shapes"] = shapes
         if stage_a_path == STAGE_A_PATH:
             coverage["stage_a"] = stats
