@@ -38,6 +38,16 @@ Pinned three ways in `DeclaredDepthMissesOneBagHeadTest`: at depth 2 exactly
 one head breaks and it is `targets[-1].piece`; the validator's two probes do
 not catch it; at depth 3 none break.
 
+> **The general form, because this shape of error will recur here.** A
+> validator that samples its input space certifies exactly the cases it
+> happened to try. `_validate_stage_a` probed two of seven bag heads and
+> returned "portable"; walking all seven found a failure **every time**. The
+> tell was that the failing letter is derivable -- it is `targets[-1].piece` --
+> so the input space had structure the sampling ignored. Where a validator's
+> input space is small enough to walk, walk it; where it is not, say which
+> cases the sample certifies and which it does not, because "passed the
+> validator" will otherwise be read as "correct".
+
 **What it does to the record.** Part 11's 0.475 was measured by building a
 route against the landing's own board, which is a depth-**three** measurement.
 What the depth-2 library it was costing would have delivered is that times
@@ -143,16 +153,18 @@ Reproducibility first, since it decides how much weight the ranking carries:
     0.320  1091920740352
     0.000  136431294464   1091979083776  1083389558784  1083389165568
 
-**Four zeroes among shapes that passed the >= 50-tiling filter.** So the
-complement filter is a floor and not a ranking: it removes the shapes that
-cannot convert, and among the rest conversion still spans 0.000 to 1.000 with
-no proxy separating them. The screen is ~4 minutes a shape at this budget, six
+**The top two shapes by landing-weighted reach both convert 0/25. The >= 50-tiling filter is a floor, not a ranking.**
+
+Four more zeroes turn up among shapes that pass that filter, so it removes the
+shapes that cannot convert and does nothing to order the ones that can:
+conversion still spans 0.000 to 1.000 across them with no proxy separating
+them. The screen is ~4 minutes a shape at this budget, six
 at a time on this machine, which is cheap enough that there is no case for
 picking on anything else.
 
-The warning in my brief was right and stronger than it reads. Ranked by
-landing-weighted reach alone the top two shapes in the whole universe are
-`1083389100032` and `1066193060224`, and **both convert 0/25**.
+The two shapes in question are `1083389100032` and `1066193060224`, ranked
+first and second by landing-weighted reach out of all 82,414. Screening on
+reach would have picked them both.
 
 ## Part 4 — reach, measured exactly rather than sampled
 
@@ -479,10 +491,14 @@ quote instead of 0.556 if the two ever disagree.
    "one head builds implies all seven build" rests on eight keys. Both are
    consistent everywhere they have been looked at and neither has been stressed.
 
-6. **`probe_leftover_rate.py` and `probe_constrained_reach.py` are superseded**
-   and now misleading. The first builds a route against the landing's own board
-   and so measures depth-3 reach while the library shipped depth 2; the second
-   reports a frontier cap as a shape count. Neither should be quoted again.
+6. **The superseded probes are deleted, not marked.** `probe_leftover_rate.py`
+   built a route against the landing's own board, so it measured depth-3 reach
+   while the library shipped depth 2 — and it imported
+   `_STAGE_A_PREVIEW_DEPTH`, so after the fix it would have silently answered a
+   different question with the same name. `probe_constrained_reach.py`,
+   `cover_constrained.py` and `constrained_reach.json` report a frontier cap as
+   a shape count. Superseded and misleading is a worse state than absent;
+   someone would have quoted them. Git has them.
 
 ## Conditions
 
@@ -494,10 +510,24 @@ quote instead of 0.556 if the two ever disagree.
 | cross-hold aliasing | pass, same module |
 | full suite | **489 tests, 1 failure + 1 error, both pre-existing and neither near this work**: `test_tui` cannot import `textual`, and `test_agent_package`'s sonic-tuck seed scores 8554 against an expected 8971 |
 
-The suite had to be run in three chunks. Run whole under load it reached 7.7 GB
-and **died silently, twice** — no traceback, no summary, stderr empty. That is
-worth knowing before reading a green terminal as a pass: check for the "Ran N
-tests" line, because its absence is what a death looks like here.
+Use `py -3 run_tests.py`, not `py -3 -m unittest`. Run whole under load the
+suite reached 7.7 GB and **died silently, twice** — no traceback, no summary,
+empty stderr, an exit code that looks ordinary. A green run and a dead run are
+then distinguishable only by the **absence** of the "Ran N tests" line, which
+is the thing a reader skims past. `run_tests.py` parses for that line, reports
+its absence as its own named failure with a non-zero exit, chunks the suite by
+module because it survives in pieces where it does not survive whole, and
+samples peak working set so a death leaves evidence even though it leaves no
+summary. Mutation-tested against a stubbed child that prints and then
+`os._exit(137)`.
+
+**It is probably not the lock cache**, though I have not proved it.
+`_LEGAL_LOCKS_CACHE` is bounded at 2048 entries, and the generator sweeps that
+provoked it before run at 88 MB with the ten-key clear in place; the 7.7 GB is
+in the "rest" chunk, which runs whole games. `py -3 run_tests.py --peak` prints
+per-chunk peaks and will name the module — that is ten minutes someone should
+spend, because a suite that cannot be run whole is a suite whose green is
+worth less than it looks.
 
 ## What I would do next, in order
 
