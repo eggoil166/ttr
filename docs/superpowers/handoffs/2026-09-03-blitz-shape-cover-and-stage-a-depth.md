@@ -548,17 +548,23 @@ replays is committed, the way `_commit_library_route` would; the residue goes
 to `routes_for_board` on the stage-B library and the chain counts only if that
 replays to an **empty** board.
 
-With stage A 15% swept and stage B finished for one shape, over 200 landings:
+Measured three times as the sweep progressed, over the same 250 landings
+(200 for the first):
 
-    stage A committed        42
-    built the swept shape    12
-    chained to a second PC   12
-    stage-B miss              0
+    stage A     stage B          committed   chained   of games
+    15% swept   1 shape             0.210     0.060      0.041
+    complete    1 shape             0.968     0.164      0.113
+    complete    5 shapes + 2 part   0.968     0.576      0.398
 
-**Twelve of twelve.** The shape's stage-B library answered every ordering it
-was asked and the chain closed every time, through the real index on real
-boards. Overall coverage is 0.210 only because stage A is 15% swept; its own
-reach matrix puts it at 0.973 of landings when finished.
+**The chain now completes on 57.6% of landings and 39.8% of games, with five
+of eleven shapes swept.** At the one-shape mark it was 12 of 12 landings that
+built the swept shape; at five shapes it is 144 of 250 landings outright, with
+68 more built on a shape whose sweep has not finished and 30 that built a swept
+shape whose ordering it does not answer -- which is the shapes' genuine
+conversion, not a gap.
+
+Stage A commits on **242 of 250** either way, against the reach matrix's
+predicted 0.973.
 
 Re-run this when the sweeps finish. It is the number to believe, and the one to
 quote instead of 0.556 if the two ever disagree.
