@@ -431,6 +431,77 @@ Both globs are safe -- the sidecars beside each slice are filtered out -- and
 both stages resume with `--resume` from a position rather than from a set of
 solved names.
 
+## Part 9b — memory: what died, whether the clear scales, and how many workers
+
+Two silent 7.7 GB deaths with no traceback is the failure someone will read as
+a pass, so this is written to be acted on rather than admired.
+
+### Root cause: the cache is bounded in entries, and entries are 2.9 MB
+
+Per-module peaks, one module a process (`py -3 run_tests.py --peak <module>`):
+
+    tests.test_blitz_recovery_bench    4 tests   4617 MB
+    tests.test_agent_package          98 tests   2678 MB
+    tests.test_blitz_tuning            4 tests      2 MB
+    tests.test_blitz_value_eval       20 tests      2 MB
+
+Those two in one process are the 7.7 GB. Both run whole games through the
+recovery agent — the **bot path**, where `_LEGAL_LOCKS_CACHE` is deliberately
+never cleared. One short recovery evaluation at three caps, one process per cap
+so the peak is honest rather than cumulative:
+
+     cap  entries  peak MB  seconds  score
+    2048      778     2313      127   7632
+     256      256      803      128   7632
+      32       32      125      130   7632
+
+Peak tracks the cap at **2.9 MB an entry**. `_LEGAL_LOCKS_CACHE_MAX_ENTRIES`
+bounds the count and each entry holds every legal lock for a board with a grid
+apiece, so the bound is on the wrong quantity — the same fault that took a
+generator sweep to 1.98 GB.
+
+**The fix is cheap and is not applied here.** A cap of 256 is 2.9x less memory
+for **2.4%** of wall time, and 32 is 18x less for the same — not the 18% cost on
+record, because *that* number was for clearing the cache outright every N keys,
+which throws away the recent boards that are where the hits are, while a cap
+keeps them. The score is 7632 at all three caps, which a pure memoisation must
+manage and is worth checking anyway. It is left alone because
+`_LEGAL_LOCKS_CACHE_MAX_ENTRIES` lives in `ttr/`, and "no file under `ttr/` was
+touched on this branch" is the cleanest available statement that the default
+path is inert.
+
+### Does the per-worker clear still scale? Yes, and for a reason that holds
+
+Measured with seventeen workers up: **2,968 MB across all seventeen, 85 to 90
+MB each**, against the 2,313 MB one uncleared bot-path process reaches. The
+generator sweeps clear every ten keys and **consecutive keys share no cache
+entries at all**, because the queue is part of the cache key — so the cache
+never accumulates, there are no hits for a clear to throw away, and there is
+nothing for it to cost. That argument does not weaken with worker count: it is
+per-process and it is about the key, not about the machine. Seventeen workers
+have the same profile as six because each one is individually flat.
+
+### Safe worker count on this box: CPU-bound, not memory-bound
+
+    31.3 GB total, ~12 GB free with a full sweep and a desktop running
+    sweep worker        ~90 MB python + ~7 MB blitz_pc_core child
+    16 sweep workers    ~1.6 GB -- memory is not the constraint
+
+The constraint is cores. A **stage-B** worker occupies two (its Python process
+plus a `blitz_pc_core.exe` child); a **stage-A** worker occupies one, having no
+child. Sixteen cores therefore hold 8 stage-B, or 4 stage-B plus 8 stage-A.
+Measured degradation past that: at 25 compute processes the stage-B median went
+**6.5 s to 17 s**, and the test suite — sharing the same box — died.
+
+    8 stage-B slices                              full speed
+    8 stage-B + 4 stage-A                         current, ~15% slower
+    25 processes                                  2.6x slower, suite dies
+
+**The rule: count `blitz_pc_core.exe` too.** Six conversion screens is twelve
+cores, not six, and that is what made the first round look mysteriously slow.
+And **do not run the suite alongside a full sweep** — the "rest" chunk wants
+7.7 GB and will not get it.
+
 ## Part 10 — the chain composes, checked through the index
 
 Every projection on this branch that was measured through a generator call has
@@ -529,42 +600,9 @@ samples peak working set so a death leaves evidence even though it leaves no
 summary. Mutation-tested against a stubbed child that prints and then
 `os._exit(137)`.
 
-**It is the lock cache, and it is measured.** Per-module peaks, one module a
-process:
-
-    tests.test_blitz_recovery_bench    4 tests   4617 MB
-    tests.test_agent_package          98 tests   2678 MB
-    tests.test_blitz_tuning            4 tests      2 MB
-    tests.test_blitz_value_eval       20 tests      2 MB
-
-Those two in one process are the 7.7 GB, and both run whole games through the
-recovery agent — the bot path, where the cache is deliberately not cleared.
-Then, one short recovery evaluation at three caps, one process per cap so the
-peak is honest rather than cumulative:
-
-     cap  entries  peak MB  seconds  score
-    2048      778     2313      127   7632
-     256      256      803      128   7632
-      32       32      125      130   7632
-
-Peak tracks the cap at **2.9 MB an entry**: bounding `_LEGAL_LOCKS_CACHE` in
-entries is bounding the wrong thing, exactly as it was for the sweep that
-reached 1.98 GB. And **the tighter cap is nearly free on this path — 2.4%, not
-the 18% on record** — because that 18% was for *clearing* the cache outright
-every N keys, which throws away the recent boards that are where the hits are,
-while a cap of 256 keeps them. The score is 7632 at all three caps.
-
-**Not applied here.** `_LEGAL_LOCKS_CACHE_MAX_ENTRIES` lives in `ttr/`, and "no
-file under `ttr/` was touched on this branch" is the cleanest available
-statement that the default path is inert. A memory fix worth 2.9x should not be
-smuggled in under a chain-library branch; it is recommended separately, with
-those numbers.
-
-**The sweeps were never at risk.** Seventeen workers total 2,968 MB — 85 to 90
-MB each — because both stages clear every ten keys and consecutive keys share
-no entries, the queue being part of the cache key. The clear is still free at
-seventeen workers for the same reason it was free at six: it is not amortising
-anything, so there is nothing for it to cost.
+**It is the lock cache** — root cause, the 2.4% fix, whether the
+per-worker clear scales, and the safe worker count on this box are all in
+Part 9b.
 
 ## What I would do next, in order
 
