@@ -502,6 +502,42 @@ cores, not six, and that is what made the first round look mysteriously slow.
 And **do not run the suite alongside a full sweep** — the "rest" chunk wants
 7.7 GB and will not get it.
 
+## Part 9c — the sweep against the screen: a winner's curse, and the projection
+
+Three shapes swept over their whole 5040-ordering key space, one in flight,
+against the 25-sample screen that chose them:
+
+    shape            screen   swept    delta
+    1083389575680     1.000   0.9960   -0.4
+    1091979575296     0.880   0.8833   +0.3
+    1091978854528     0.960   0.9067   -5.4
+    136498398208      1.000   0.9512*  -4.9      (*2560 of 5040 so far)
+
+**The ranking held; the levels did not.** Every shape is still in the same
+order the screen put it in, and the two it scored below 1.000 by a clear margin
+came back within half a point. The two it scored at or near 1.000 came back
+four to five points low.
+
+That is a **winner's curse and it was predictable**: a 25-sample estimate
+cannot score above 1.000, so shortlisting on it promotes partly the shapes that
+got lucky, and the sweep regresses them toward the mean. It is a bias in the
+*levels* only, and it is small — mean delta **-2.6 points** over four shapes —
+but the 0.556 projection is built on levels, not on the ranking.
+
+    stage-A coverage, measured through the index      0.968
+    expected, screen levels                           0.802 -> 0.556 of games
+    expected, swept levels where known                0.790 -> 0.545 of games
+    expected, if the rest regress by the same 2.6     0.777 -> 0.537 of games
+
+**So the honest projection is 0.54, not 0.556** — and I would quote 0.53 to
+0.55 until the last shape is swept rather than defend the third decimal of
+either. It is still 32x what ships, and the correction is a point and a half
+rather than the fourteen the depth-2 error cost.
+
+**What to do differently next time**: screen at 25 to rank, then re-screen the
+shortlist at 100 to level, before costing anything on the numbers. The re-screen
+is four minutes a shape against nine hours of sweeping.
+
 ## Part 10 — the chain composes, checked through the index
 
 Every projection on this branch that was measured through a generator call has
