@@ -445,8 +445,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         save_pc_routes_json(routes, STAGE_A_PATH)
         coverage.setdefault("stage_a", {})["keys_solved"] = len(routes)
         _write_coverage(coverage)
-        print(f"merged {len(routes)} stage-A routes over "
-              f"{len({r.start_mask for r in routes})} shapes")
+        # Not start_mask: every stage-A route starts on an EMPTY board, so
+        # they all carry mask 0 and counting those says "1 shape" for any
+        # library. The shape a route BUILDS is in its name.
+        shapes = {route.name.split("-")[2] for route in routes}
+        print(f"merged {len(routes)} stage-A routes building "
+              f"{len(shapes)} shapes over {len(routes) / 10290:.3f} "
+              f"of the key space")
         return 0
 
     if args.merge is not None:

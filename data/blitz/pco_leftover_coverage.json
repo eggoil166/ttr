@@ -13,5 +13,8 @@
       "slices": 8
     }
   },
+  "stage_a": {
+    "keys_solved": 7167
+  },
   "stage_b_routes": 5020
 }
