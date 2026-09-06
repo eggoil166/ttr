@@ -538,6 +538,59 @@ rather than the fourteen the depth-2 error cost.
 shortlist at 100 to level, before costing anything on the numbers. The re-screen
 is four minutes a shape against nine hours of sweeping.
 
+## Part 9d — the measured curve against the predicted one, and the eleventh shape
+
+### Does the enumeration hold up? Yes — the error is all in the levels
+
+The curve was predicted from two inputs of very different quality: **coverage**
+from exact enumeration over the whole 1470-key space, and **conversion** from a
+25-ordering screen. Re-drawn with the swept rates substituted for the screened
+ones where they exist:
+
+     n  shape           pred cov  pred exp  meas exp    delta  swept
+     1  1091979575296      0.260     0.229     0.230   +0.001   yes
+     2  1091978854528      0.447     0.408     0.399   -0.009   yes
+     3  136498398208       0.533     0.512     0.491   -0.021   yes
+     4  1083372864256      0.642     0.598     0.582   -0.017   yes
+     5  1083388837904      0.720     0.661     0.644   -0.017    -
+     6  1083389214720      0.818     0.708     0.691   -0.017    -
+     7  1091450273824      0.900     0.751     0.734   -0.017    -
+     8  1083372929536      0.923     0.773     0.757   -0.017    -
+     9  1083372700160      0.955     0.790     0.774   -0.017    -
+    10  136431300608       0.973     0.804     0.788   -0.017    -
+
+**The coverage column does not move at all**, because it was never estimated —
+reach was computed exactly for every (shape, key) pair, and the sweep confirmed
+it twice independently (0.697 against 0.707 of the key space, 0.968 against
+0.973 of landings). **The whole error is in the levels, and it is 1.7 points of
+expectation at ten shapes**, from the winner's curse in Part 9c.
+
+So: **the enumeration approach is validated for reuse, and the 25-sample screen
+is not.** Enumerate what can be enumerated; screen only what cannot; and
+re-screen the shortlist before costing anything on the numbers.
+
+    ten shapes, of games   predicted 0.556   on measured levels 0.544
+
+### The eleventh shape: deliberate, cheap, and nearly redundant
+
+The plan said ten and the library carries eleven. The extra one is
+`1083389575680`, and the reason is chronological rather than principled: it was
+the best converter in the screen, the sweep started on it before the depth-3
+cover was recomputed, and the depth-3 cover then ranked it **fifteenth**.
+
+Measured rather than argued:
+
+    it reaches 124 keys; 136498398208 reaches 66 of them
+    58 keys are its alone, worth 0.015 of landings
+    marginal over the greedy ten:  +0.0084 of landings = +0.58 points of games
+
+So it is **worth about half a point**, not the 0.8 the tenth shape is worth,
+and it is nine hours already spent rather than nine to spend. It does no harm:
+it converts 0.9960, the best in the set, and is emitted first, so where it is
+built it is the best possible choice. **If starting fresh, sweep the greedy ten
+and leave it out.** Keeping it is the right call only because it is already
+done.
+
 ## Part 10 — the chain composes, checked through the index
 
 Every projection on this branch that was measured through a generator call has
