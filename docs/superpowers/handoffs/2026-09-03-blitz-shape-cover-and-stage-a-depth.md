@@ -685,7 +685,7 @@ This is the number to believe, and it is the one that settles the projection:
 | default path inert | **by construction** — `git diff 5354e1f..HEAD` touches no file under `ttr/`, and nothing under `ttr/` mentions the leftover library at all |
 | value ordering | pass, `tests.test_blitz_opener_routes`, 224 tests |
 | cross-hold aliasing | pass, same module |
-| full suite | **489 tests, 1 failure + 1 error, both pre-existing and neither near this work**: `test_tui` cannot import `textual`, and `test_agent_package`'s sonic-tuck seed scores 8554 against an expected 8971 |
+| full suite | **489 tests, 1 failure + 1 error, both pre-existing and neither near this work**: `test_tui` cannot import `textual`, and `test_agent_package`'s sonic-tuck seed scores 8554 against an expected 8971. Run on an idle machine after the sweep, `py -3 run_tests.py --peak`: generator 68 / runtime 46 / opener 224 clean, and the "rest" chunk at **7,489 MB** confirming Part 9b |
 
 Use `py -3 run_tests.py`, not `py -3 -m unittest`. Run whole under load the
 suite reached 7.7 GB and **died silently, twice** — no traceback, no summary,
