@@ -1,0 +1,10 @@
+{
+  "max_solve_s": 23250.7,
+  "median_solve_s": 15.47,
+  "ordering_start": 1260,
+  "orderings_solved": 540,
+  "orderings_tested": 630,
+  "rate": 0.8571428571428571,
+  "seconds": 54749.4,
+  "shape": 1091979575296
+}

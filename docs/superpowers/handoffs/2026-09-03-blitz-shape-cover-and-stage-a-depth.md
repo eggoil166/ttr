@@ -8,6 +8,28 @@
 > stage-A coverage at 0.475 and named "more shapes" as the lever. It is the
 > lever. It is not the only thing that was wrong.
 
+## The result
+
+**The chain completes on 0.549 of games**, measured through
+`PcTransitionLibrary` over 600 landings drawn the way the runtime produces
+them. Against **0.017** for what ships: **32 times**.
+
+    stage A committed          579/600 = 0.965    (enumeration predicted 0.973)
+    chained to a second PC     477/600 = 0.795 +/- 0.017
+    x opener_pc_rate 0.690618858654573
+    of games                             0.549 +/- 0.011
+
+    projected before the sweep, screen levels     0.5555
+    projected before the sweep, swept levels      0.5518
+    measured                                      0.5490
+
+**The projection held**, to a quarter of one standard error. `opener_pc_rate`
+did not move, and no file under `ttr/` was touched.
+
+What is committed: 7,167 depth-3 stage-A routes over 0.697 of the 10,290-key
+space, and 44,944 stage-B routes over eleven shapes and 55,440 bag-3 orderings.
+33.9 MB and 4.0 MB.
+
 ## The one thing to read if you read nothing else
 
 **Stage A was filed at preview depth 2 and reads three slots.** Its closing
@@ -274,21 +296,20 @@ being quoted.
     x the seventh it mis-plays    x 6/7
     second PC, of games           0.257        (the handoff said 0.300)
 
-**Ten shapes at depth 3**, on measured reach and measured conversion:
+**Eleven shapes at depth 3, swept and measured end to end**:
 
-    stage A covers                0.973 of landings
-    expected after conversion     0.804
+    stage A commits               0.965 of landings   (600 landings)
+    chained to a second PC        0.795 +/- 0.017
     x opener_pc_rate              0.690618858654573
-    second PC, of games           0.556
+    second PC, of games           0.549 +/- 0.011
 
-    sixteen shapes                0.571   (the plateau)
-    against                       0.257   for the design as it stood
-    against                       0.017   for what ships today
+    projected before the sweep    0.5555
+    against the design as it stood 0.257
+    against what ships             0.017      -- 32 times
 
-**Thirty-three times the shipped rate, and more than double what the 4+6
-library was going to deliver.** Both gains are real and separable: the shape
-cover carries 0.435 -> 0.804 of expectation, and the depth fix carries the 6/7
-and the S/Z hole.
+**Thirty-two times the shipped rate.** Both gains are real and separable: the
+shape cover carries expectation 0.435 -> 0.795, and the depth fix carries the
+6/7 and the S/Z hole.
 
 ### What the sweep costs now
 
@@ -389,47 +410,62 @@ widened. `1091987603456` (0.960, 164 at depth 3), `1035024073216` (0.880, 103)
 and `1066193060608` (0.800, 195) fall out of the eleven on marginal value
 rather than on merit, and any of them substitutes cleanly.
 
-## Part 9 — the sweeps: one shape finished, and a cross-check on the rest
+## Part 9 — the sweep, finished
 
-### Stage B, `1083389575680` — finished and committed
+Eleven shapes, 5040 bag-3 orderings each, eight or four slices apiece, merged.
+**44,944 routes over 55,440 orderings.** The 25-sample screen against the whole
+key space, in screened order:
 
-The best converter in the screen, and the first shape of the ten. Eight slices
-of 630 bag-3 orderings, merged, measured over the whole key space:
+    shape            screen   swept    delta    medians       max
+    1083389575680     1.000   0.9960   -0.4    7.5-12.6 s   28,629 s
+    136498398208      1.000   0.9512   -4.9   12.0-13.2 s       28 s
+    1091978854528     0.960   0.9067   -5.3    9.6-10.7 s       28 s
+    1083372929536     0.920   0.9067   -1.3   10.8-11.8 s       25 s
+    1091979575296     0.880   0.8849   +0.5   15.5-19.0 s   39,504 s
+    1083372864256     0.800   0.8357   +3.6    7.9- 9.2 s       20 s
+    1083388837904     0.800   0.8175   +1.8    4.8- 6.7 s   59,039 s
+    136431300608      0.760   0.8040   +4.4    9.9-11.4 s       26 s
+    1091450273824     0.520   0.6452  +12.5    3.2- 5.2 s   59,040 s
+    1083372700160     0.520   0.6131   +9.3    8.6- 9.9 s       24 s
+    1083389214720     0.480   0.5563   +7.6    9.0-10.8 s       25 s
 
-    5020 / 5040 = 0.9960          against a 25-sample screen of 1.000
-    slice medians 7.5 - 12.6 s    max 28,629 s
+**Eleven shapes, no inversions**, and the sign of the error is monotone in the
+screened rank without one exception: everything screened at 0.92 or above came
+back low, everything at 0.88 or below came back high. Mean delta +2.5, mean
+absolute delta 4.6.
 
-**That max is the machine suspending mid-solve**, not a hard ordering, and it
-is the fourth time on this branch that reading a mean would have costed the
-sweep at four thousand times its real price. Medians, with the max beside them.
+**That is what a 25-ordering screen is worth**: enough to order eleven shapes
+perfectly, not enough to price any one of them. An 8-point standard error and a
+hard ceiling at 1.000 regress the estimates toward the middle from both tails.
+*Screen at 25 to rank; re-screen the shortlist at 100 to level, before costing
+anything on the numbers.*
 
-The screen holding up at two hundred times its sample is the first real
-evidence on this branch that a 25-ordering conversion screen ranks shapes
-honestly rather than luckily. It is one shape; the next will say more.
+Four of the eleven report a max solve of 25,000 to 59,000 seconds against
+medians of 3 to 19. **Every one is the machine suspending mid-solve.** Medians,
+with the max printed beside them, for the fifth time on this branch.
 
-`1091979575296` (the greedy first pick) is sweeping now, at an 11.4 s median.
+### A verdict I published too early, and why it was wrong
 
-### Stage A, depth 3 — 15% swept, and it agrees with the matrix
+At four shapes I wrote "the honest projection is 0.54, not 0.556" on a mean
+delta of -2.6. That was wrong, and wrong in a way this handoff names twice
+elsewhere: **the four shapes measured then were the four highest-ranked**, which
+is exactly the sub-population the regression biases downward. I drew a
+conclusion about a distribution from its top tail. With the bottom in, the mean
+delta is +2.5 and the projection stands.
 
-Eleven shapes in emission order, four slices. Its hit rate is an independent
-check on the whole analysis: the reach matrix predicts these eleven cover
-**1039 of 1470 keys = 0.707** of the key space, and the sweep -- running the
-real generator over real boards, at seven bag heads a key -- emitted **0.665**
-over its first 1,560 keys. Different code paths, different boards, agreeing to
-four points on a figure that has been wrong by fourteen twice on this branch.
+**A partial sweep taken in rank order is a biased sample of the sweep**, and its
+running mean is not an estimate of the whole until the low ranks are in.
 
-(Key-space coverage is 0.707 while landing coverage is 0.973: the landing
-distribution is concentrated on the keys these shapes serve, which is the whole
-reason the sampler bias in Part 2 was worth fixing.)
+### Stage A, depth 3
 
-To finish either:
+7,167 routes over **0.697** of the 10,290-key space, all declaring depth 3, all
+eleven shapes represented, four slices, resumed once across a restart.
 
-    py -3 build_leftover_routes.py --merge scratch/stageb/*.json
-    py -3 build_leftover_routes.py --merge-a scratch/stagea/*.json
-
-Both globs are safe -- the sidecars beside each slice are filtered out -- and
-both stages resume with `--resume` from a position rather than from a set of
-solved names.
+Its hit rate is an independent check on the whole analysis: the reach matrix
+predicted these eleven cover **1039 of 1470 keys = 0.707** of the key space and
+the sweep emitted **0.697**; it predicted **0.973** of landings and the finished
+library commits on **0.965**. Different code paths, different boards, agreeing
+to one point on a figure that had been wrong by fourteen twice before.
 
 ## Part 9b — memory: what died, whether the clear scales, and how many workers
 
@@ -502,54 +538,7 @@ cores, not six, and that is what made the first round look mysteriously slow.
 And **do not run the suite alongside a full sweep** — the "rest" chunk wants
 7.7 GB and will not get it.
 
-## Part 9c — the sweep against the screen: regression, and a premature verdict
-
-Seven shapes swept over their whole 5040-ordering key space, against the
-25-sample screen that chose them:
-
-    shape            screen   swept    delta
-    1083389575680     1.000   0.9960   -0.4
-    136498398208      1.000   0.9512   -4.9
-    1091978854528     0.960   0.9067   -5.3
-    1091979575296     0.880   0.8849   +0.5
-    1083372864256     0.800   0.8349   +3.5
-    1083388837904     0.800   0.8167   +1.7
-    1091450273824     0.520   0.6452  +12.5
-
-**The ranking has held — seven shapes, no inversions.** The levels regress
-toward the middle in both directions, and the sign is monotone in the rank:
-everything screened at or above 0.96 came back low, everything at or below 0.88
-came back high, and the largest error by far is the *lowest*-ranked shape
-coming back twelve points **better** than screened.
-
-That is a 25-sample estimate behaving exactly as one should: an 8-point
-standard error, a ceiling at 1.000 that compresses the top, and a floor of
-sorts at the bottom. Mean delta over seven shapes: **+1.1 points**.
-
-### A verdict I published too early, and why it was wrong
-
-At four shapes I wrote "the honest projection is 0.54, not 0.556" on a mean
-delta of **-2.6**. That was wrong, and it was wrong in a way this handoff has
-already named twice: **the four shapes measured at that point were the four
-highest-ranked ones**, which is precisely the sub-population the winner's curse
-biases downward. I drew a conclusion about a distribution from its top tail.
-
-With the bottom of the ranking now measured, the two directions roughly cancel:
-
-    ten shapes, screen levels                0.8044 -> 0.5555 of games
-    ten shapes, seven levels measured        0.7990 -> 0.5518
-    plus the eleventh                        0.8074 -> 0.5576
-
-**So the projection stands at ~0.55, not 0.54.** The correction to the
-correction is worth more than either number: a partial sweep taken in rank
-order is a biased sample of the sweep, and its running mean should not be read
-as an estimate of the whole until the low ranks are in.
-
-**What to do differently next time** stands unchanged: screen at 25 to rank,
-then re-screen the shortlist at 100 to level, before costing anything on the
-numbers. Four minutes a shape against nine hours of sweeping.
-
-## Part 9d — the measured curve against the predicted one, and the eleventh shape
+## Part 9c — the measured curve against the predicted one, and the eleventh shape
 
 ### Does the enumeration hold up? Yes — the error is all in the levels
 
@@ -563,24 +552,26 @@ ones where they exist:
      2  1091978854528      0.447     0.408     0.399   -0.009   yes
      3  136498398208       0.533     0.512     0.491   -0.021   yes
      4  1083372864256      0.642     0.598     0.582   -0.017   yes
-     5  1083388837904      0.720     0.661     0.644   -0.017    -
-     6  1083389214720      0.818     0.708     0.691   -0.017    -
-     7  1091450273824      0.900     0.751     0.734   -0.017    -
-     8  1083372929536      0.923     0.773     0.757   -0.017    -
-     9  1083372700160      0.955     0.790     0.774   -0.017    -
-    10  136431300608       0.973     0.804     0.788   -0.017    -
+     5  1083388837904      0.720     0.661     0.647   -0.014   yes
+     6  1083389214720      0.818     0.708     0.706   -0.002   yes
+     7  1091450273824      0.900     0.751     0.762   +0.011   yes
+     8  1083372929536      0.923     0.773     0.783   +0.010   yes
+     9  1083372700160      0.955     0.790     0.801   +0.011   yes
+    10  136431300608       0.973     0.804     0.816   +0.012   yes
 
 **The coverage column does not move at all**, because it was never estimated —
 reach was computed exactly for every (shape, key) pair, and the sweep confirmed
-it twice independently (0.697 against 0.707 of the key space, 0.968 against
-0.973 of landings). **The whole error is in the levels, and it is 1.7 points of
-expectation at ten shapes**, from the winner's curse in Part 9c.
+it twice independently (0.697 against 0.707 of the key space, 0.965 against
+0.973 of landings). **The whole error is in the levels**, and with every shape
+swept it is +1.2 points of expectation at ten shapes -- the low ranks
+regressing up slightly more than the high ranks regressed down.
 
 So: **the enumeration approach is validated for reuse, and the 25-sample screen
 is not.** Enumerate what can be enumerated; screen only what cannot; and
 re-screen the shortlist before costing anything on the numbers.
 
-    ten shapes, of games   predicted 0.556   on measured levels 0.544
+    ten shapes, of games   predicted 0.556   on measured levels 0.563
+    eleven shapes, MEASURED END TO END                          0.549
 
 ### The eleventh shape: deliberate, cheap, and nearly redundant
 
@@ -612,26 +603,21 @@ replays is committed, the way `_commit_library_route` would; the residue goes
 to `routes_for_board` on the stage-B library and the chain counts only if that
 replays to an **empty** board.
 
-Measured three times as the sweep progressed, over the same 250 landings
-(200 for the first):
+Measured four times as the sweep progressed, over the same landing sample:
 
     stage A     stage B          committed   chained   of games
     15% swept   1 shape             0.210     0.060      0.041
     complete    1 shape             0.968     0.164      0.113
     complete    5 shapes + 2 part   0.968     0.576      0.398
+    complete    all 11 (600 lands)  0.965     0.795      0.549
 
-**The chain now completes on 57.6% of landings and 39.8% of games, with five
-of eleven shapes swept.** At the one-shape mark it was 12 of 12 landings that
-built the swept shape; at five shapes it is 144 of 250 landings outright, with
-68 more built on a shape whose sweep has not finished and 30 that built a swept
-shape whose ordering it does not answer -- which is the shapes' genuine
-conversion, not a gap.
+**The chain completes on 79.5% of landings and 54.9% of games.** 477 of 600
+landings reach a second perfect clear; 102 built a swept shape whose ordering it
+does not answer -- the shapes' real conversion, not a gap -- and 21 found no
+stage-A route at all.
 
-Stage A commits on **242 of 250** either way, against the reach matrix's
-predicted 0.973.
-
-Re-run this when the sweeps finish. It is the number to believe, and the one to
-quote instead of 0.556 if the two ever disagree.
+This is the number to believe, and it is the one that settles the projection:
+0.549 measured against 0.5555 projected, a quarter of one standard error.
 
 > **One probe bug worth carrying, because it reads exactly like a broken
 > library.** The sampler records five preview slots, and bag 3 has four more
@@ -644,26 +630,26 @@ quote instead of 0.556 if the two ever disagree.
 
 ## Concerns, in the order I would act on them
 
-1. **Nothing should ship until stage A is re-swept at depth 3.** The committed
-   `pco_leftover_stage_a_routes.json` is a depth-2 checkpoint from the stopped
-   sweep. On one landing in seven of everything it covers it commits, plays
-   three pieces, and bails. It is not wired into any runtime path today -- no
-   file under `ttr/` mentions it -- so nothing is broken right now, and that is
-   the only reason this is a concern rather than an incident.
+1. **The libraries are complete but not wired in.** Nothing under `ttr/`
+   mentions the leftover library, so this is a build, not a deployment. What
+   remains before it can be one: decide where the runtime consults stage A (an
+   empty board at bag phase 5 with four leftovers), confirm the value ordering
+   puts it after the opener's own stage 1, and re-measure the default path.
+   **The depth-2 stage A that would have mis-played one landing in seven is
+   deleted**; what is committed is depth 3 throughout.
 
-2. **The conversion figures are 25-sample.** The standard error at 0.8 is 8
-   points, which is wider than the gaps between the shapes ranked 5th to 10th.
-   The ranking that matters is coarse -- 1.000 against 0.480 -- and the sweep
-   itself measures the real rate over all 5040, so the first full shape is the
-   check: `1083389575680` screened 25/25 and its sweep is running at **2046 of
-   2060 orderings solved, 0.993**, which is the screen holding up at 82x the
-   sample.
+2. **The conversion figures are now swept, not screened**, so this concern is
+   discharged -- but read Part 9 before trusting a 25-sample screen again. It
+   ordered eleven shapes with no inversions and mispriced every one of them,
+   by up to 12.5 points.
 
-3. **The plateau is a property of the walk, not of the shortlist.** Coverage
-   stops at 0.84 while the necessary condition allows 0.99, and the difference
-   is a realisation ratio of 0.767. Do not spend more screening trying to close
-   that; the shapes that would close it are the S/Z-heavy remainder in Part 5,
-   and there are only about four points there.
+3. **The remaining 20.5% is mostly conversion, not coverage.** Stage A commits
+   on 0.965 of landings and 0.795 chain; the gap is 102 landings in 600 that
+   built a shape which could not finish that bag-3 ordering, and 21 that stage A
+   could not serve at all. More shapes buy the 21; only better shapes -- or a
+   larger stage-B solver budget -- buy the 102. The budget question was measured
+   once, long ago, at 0.550 against 0.567 for 2.6x the time; it is worth
+   re-asking now that the shapes are good.
 
 4. **The landing weights are one 600-landing sample.** 48 distinct leftover
    multisets appear in it and seven of the 35 four-subsets do not appear at
@@ -676,7 +662,13 @@ quote instead of 0.556 if the two ever disagree.
    "one head builds implies all seven build" rests on eight keys. Both are
    consistent everywhere they have been looked at and neither has been stressed.
 
-6. **The superseded probes are deleted, not marked.** `probe_leftover_rate.py`
+6. **`1083389575680` is redundant and cost nine hours.** Its marginal value
+   over the greedy ten is +0.58 points of games (Part 9c). It was swept first
+   because the sweep started before the depth-3 cover was recomputed. No harm
+   done, but it is the clearest illustration of why the cover should be settled
+   before the first shape is swept.
+
+7. **The superseded probes are deleted, not marked.** `probe_leftover_rate.py`
    built a route against the landing's own board, so it measured depth-3 reach
    while the library shipped depth 2 — and it imported
    `_STAGE_A_PREVIEW_DEPTH`, so after the fix it would have silently answered a

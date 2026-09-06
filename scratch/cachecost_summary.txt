@@ -1,0 +1,4 @@
+  2048      778     2313      127    7632
+   256      256      803      128    7632
+    32       32      125      130    7632
+   cap  entries  peak MB  seconds   score
