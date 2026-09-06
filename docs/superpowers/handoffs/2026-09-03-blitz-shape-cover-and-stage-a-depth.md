@@ -10,9 +10,10 @@
 
 ## The result
 
-**The chain completes on 0.549 of games**, measured through
-`PcTransitionLibrary` over 600 landings drawn the way the runtime produces
-them. Against **0.017** for what ships: **32 times**.
+**The chain completes on 0.549 of games** at the library level, and **wired
+into the runtime it is worth +0.425 perfect clears a game and +31% score** --
+0.950 -> 1.375 PCs/game over forty seeds, with the share of games reaching a
+second PC going 0.200 -> 0.600. Against **0.017** for the chain that ships.
 
     stage A committed          579/600 = 0.965    (enumeration predicted 0.973)
     chained to a second PC     477/600 = 0.795 +/- 0.017
@@ -627,6 +628,108 @@ This is the number to believe, and it is the one that settles the projection:
 > That scored **0 of 8 chained**, and the first reading of it was "stage B is
 > broken". Completing bag 3 with the four letters `bag3[0..2]` does not use
 > gives 6 of 9.
+
+## Part 11 — the wiring
+
+Two config fields and two consult sites, in `recovery.py`:
+
+    RecoveryConfig.chain_stage_a_library   consulted in the at-empty slot,
+                                           after opener_route_library
+    RecoveryConfig.chain_stage_b_library   consulted in the stage-2 slot,
+                                           after completion_route_library,
+                                           behind the same gate
+
+Both `None` by default. `load_leftover_route_libraries()` in `opener_routes.py`
+loads them the way the opener's pair is loaded, and for the same stated reason:
+stage A alone spends four pieces a landing building a shape nothing finishes,
+which is worse than leaving the chain off.
+
+### Why the opener cannot be disturbed
+
+Not a matter of consult order. `routes_for_board` keys on the observation,
+which carries the **bag phase**, and the four libraries do not overlap in it:
+
+    opener setup       phase 1, mask 0          12,500 routes
+    chain stage A      phase 5, mask 0           7,167
+    opener completion  phase 1, three residues  24,648
+    chain stage B      phase 2, eleven shapes   44,944
+
+The two empty-board libraries are separated by phase, 1 against 5. The two
+residue libraries are separated by phase **and** by disjoint mask sets. So a
+lookup the opener answers cannot reach the chain and vice versa, in either
+order. **`opener_pc_rate` is unmoved by construction rather than by
+measurement** — which is the same kind of guarantee the mask key gave the
+mirrors, and it is what makes this diff readable rather than trusted.
+
+`ChainWiringTest` pins it: the mechanism on two synthetic routes that differ
+only in phase, then the phases read off the committed artefacts.
+
+### Two asymmetries worth keeping
+
+**Stage A takes no `require_all_clear`**, for the reason a setup route does not:
+it leaves a residue by design, and "replays to empty" would reject exactly the
+routes that are correct. Identity comes from the mask and the depth-3 key.
+**Stage B takes it**, and it costs nothing because every stage-B route carries
+a `start_mask` that short-circuits the replay.
+
+**A chain coverage gap is charged to no counter.** Stage 1's gap means
+"generate more openers"; the chain's means "this landing has no shape in the
+curated ten", a known 3.5% and not a fault. Charging `route_miss_setup` for it
+would corrupt the one counter whose docstring already warns twice about
+conflation.
+
+### Default path, inert and checked
+
+`scratch/probe_default_regression.py` reproduces the three-seed, eighty-piece
+fingerprint left behind by the mask-key change, with every library `None`:
+
+    seed=255808013 score=11922 level=4 pieces=80 frames=718 pc=0 streak=0 ...
+    seed=686087737 score=14468 level=5 pieces=80 frames=710 pc=0 streak=0 ...
+    seed=550069346 score=36978 level=5 pieces=80 frames=714 pc=0 streak=0 ...
+
+**Identical field for field** to `scratch/default_regression_before.txt` --
+score, level, pieces, frames, PC count, streak and the per-source lock
+histogram. (That committed file is CRLF, against the repo's LF-only rule; the
+new one is LF and the comparison normalises.)
+
+### The end-to-end rate through the wired runtime
+
+Whole games through `RecoveryPolicy`, not lookups through the library. Forty
+seeds, forty pieces, the same seeds both arms, everything but the two chain
+fields identical:
+
+    arm             PCs   PCs/game   >=2 PCs   score/game
+    opener           38      0.950     0.200        15073
+    opener+chain     55      1.375     0.600        19731
+
+**+0.425 perfect clears a game, and +31% score.** The share of games reaching a
+second PC goes 0.200 -> 0.600.
+
+**Said plainly: +0.425 is below the +0.549 the library-level measurement
+predicted.** The gap is not a coverage loss, and the reconciliation is
+arithmetic rather than hopeful:
+
+    opener arm        38 PCs, 8 games >=2  ->  ~30 of 40 reached a first PC
+    opener+chain      55 PCs, 24 games >=2 ->  ~31 of 40 reached a first PC
+
+    P(second | a first landed), wired      24/31 = 0.774
+    the same quantity, library-level                0.795
+    SE on 31 games                                  0.075
+
+**The conditional agrees to a quarter of one standard error.** The
+unconditional delta is smaller than 0.549 for a reason that is a property of
+the comparison rather than of the chain: eight of the forty games already
+reached two PCs *without* the chain, through the existing bridge machinery, and
+those cannot be counted twice. The chain converts first-PC games into
+second-PC games at the rate the library said it would; the arm it is being
+differenced against was not starting from zero.
+
+Two caveats on the numbers above. The games are truncated at forty pieces, so a
+chain finishing near piece 22 leaves eighteen for anything else -- which costs
+the *opener* arm proportionally more, since it is the arm that would have
+needed those pieces to find a second PC by search. And 40 seeds puts roughly
+±0.08 on a PCs/game figure. The direction and the conditional are solid; the
+third decimal of +0.425 is not.
 
 ## Concerns, in the order I would act on them
 
