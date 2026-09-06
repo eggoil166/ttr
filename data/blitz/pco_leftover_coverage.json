@@ -36,14 +36,14 @@
     },
     "1091450273824": {
       "max_solve_s": 59040.1,
-      "median_solve_s_max": 3.62,
+      "median_solve_s_max": 5.16,
       "median_solve_s_min": 3.15,
-      "orderings_solved": 1640,
-      "orderings_tested": 2520,
-      "rate": 0.6507936507936508,
-      "seconds": 129402.1,
+      "orderings_solved": 3252,
+      "orderings_tested": 5040,
+      "rate": 0.6452380952380953,
+      "seconds": 261983.3,
       "shape": 1091450273824,
-      "slices": 2
+      "slices": 4
     },
     "1091978854528": {
       "max_solve_s": 27.6,
@@ -82,5 +82,5 @@
   "stage_a": {
     "keys_solved": 7167
   },
-  "stage_b_routes": 30264
+  "stage_b_routes": 30719
 }

@@ -502,41 +502,52 @@ cores, not six, and that is what made the first round look mysteriously slow.
 And **do not run the suite alongside a full sweep** — the "rest" chunk wants
 7.7 GB and will not get it.
 
-## Part 9c — the sweep against the screen: a winner's curse, and the projection
+## Part 9c — the sweep against the screen: regression, and a premature verdict
 
-Three shapes swept over their whole 5040-ordering key space, one in flight,
-against the 25-sample screen that chose them:
+Seven shapes swept over their whole 5040-ordering key space, against the
+25-sample screen that chose them:
 
     shape            screen   swept    delta
     1083389575680     1.000   0.9960   -0.4
-    1091979575296     0.880   0.8833   +0.3
-    1091978854528     0.960   0.9067   -5.4
-    136498398208      1.000   0.9512*  -4.9      (*2560 of 5040 so far)
+    136498398208      1.000   0.9512   -4.9
+    1091978854528     0.960   0.9067   -5.3
+    1091979575296     0.880   0.8849   +0.5
+    1083372864256     0.800   0.8349   +3.5
+    1083388837904     0.800   0.8167   +1.7
+    1091450273824     0.520   0.6452  +12.5
 
-**The ranking held; the levels did not.** Every shape is still in the same
-order the screen put it in, and the two it scored below 1.000 by a clear margin
-came back within half a point. The two it scored at or near 1.000 came back
-four to five points low.
+**The ranking has held — seven shapes, no inversions.** The levels regress
+toward the middle in both directions, and the sign is monotone in the rank:
+everything screened at or above 0.96 came back low, everything at or below 0.88
+came back high, and the largest error by far is the *lowest*-ranked shape
+coming back twelve points **better** than screened.
 
-That is a **winner's curse and it was predictable**: a 25-sample estimate
-cannot score above 1.000, so shortlisting on it promotes partly the shapes that
-got lucky, and the sweep regresses them toward the mean. It is a bias in the
-*levels* only, and it is small — mean delta **-2.6 points** over four shapes —
-but the 0.556 projection is built on levels, not on the ranking.
+That is a 25-sample estimate behaving exactly as one should: an 8-point
+standard error, a ceiling at 1.000 that compresses the top, and a floor of
+sorts at the bottom. Mean delta over seven shapes: **+1.1 points**.
 
-    stage-A coverage, measured through the index      0.968
-    expected, screen levels                           0.802 -> 0.556 of games
-    expected, swept levels where known                0.790 -> 0.545 of games
-    expected, if the rest regress by the same 2.6     0.777 -> 0.537 of games
+### A verdict I published too early, and why it was wrong
 
-**So the honest projection is 0.54, not 0.556** — and I would quote 0.53 to
-0.55 until the last shape is swept rather than defend the third decimal of
-either. It is still 32x what ships, and the correction is a point and a half
-rather than the fourteen the depth-2 error cost.
+At four shapes I wrote "the honest projection is 0.54, not 0.556" on a mean
+delta of **-2.6**. That was wrong, and it was wrong in a way this handoff has
+already named twice: **the four shapes measured at that point were the four
+highest-ranked ones**, which is precisely the sub-population the winner's curse
+biases downward. I drew a conclusion about a distribution from its top tail.
 
-**What to do differently next time**: screen at 25 to rank, then re-screen the
-shortlist at 100 to level, before costing anything on the numbers. The re-screen
-is four minutes a shape against nine hours of sweeping.
+With the bottom of the ranking now measured, the two directions roughly cancel:
+
+    ten shapes, screen levels                0.8044 -> 0.5555 of games
+    ten shapes, seven levels measured        0.7990 -> 0.5518
+    plus the eleventh                        0.8074 -> 0.5576
+
+**So the projection stands at ~0.55, not 0.54.** The correction to the
+correction is worth more than either number: a partial sweep taken in rank
+order is a biased sample of the sweep, and its running mean should not be read
+as an estimate of the whole until the low ranks are in.
+
+**What to do differently next time** stands unchanged: screen at 25 to rank,
+then re-screen the shortlist at 100 to level, before costing anything on the
+numbers. Four minutes a shape against nine hours of sweeping.
 
 ## Part 9d — the measured curve against the predicted one, and the eleventh shape
 
