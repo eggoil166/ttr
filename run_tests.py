@@ -53,13 +53,17 @@ _RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 
 
 class _MemoryCounters(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_size_t if name != "cb" else ctypes.c_uint32)
-                for name in ("cb", "PageFaultCount", "PeakWorkingSetSize",
-                             "WorkingSetSize", "QuotaPeakPagedPoolUsage",
-                             "QuotaPagedPoolUsage",
-                             "QuotaPeakNonPagedPoolUsage",
-                             "QuotaNonPagedPoolUsage", "PagefileUsage",
-                             "PeakPagefileUsage")]
+    # cb and PageFaultCount are both DWORDs and everything after them is
+    # SIZE_T. Declaring PageFaultCount as SIZE_T shifts every later field by
+    # one slot, so PeakWorkingSetSize reads WorkingSetSize and the last field
+    # runs off the end -- which is what an earlier version of this did.
+    _fields_ = [("cb", ctypes.c_uint32), ("PageFaultCount", ctypes.c_uint32)] + [
+        (name, ctypes.c_size_t)
+        for name in ("PeakWorkingSetSize", "WorkingSetSize",
+                     "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                     "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
+                     "PagefileUsage", "PeakPagefileUsage")
+    ]
 
 
 def _sample_peak(process, out: list[int]) -> None:

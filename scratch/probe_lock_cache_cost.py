@@ -26,9 +26,12 @@ import ttr.agent.input_planner as input_planner
 
 
 class _Counters(ctypes.Structure):
-    _fields_ = [("cb", ctypes.c_uint32)] + [
+    # cb and PageFaultCount are DWORDs; everything after them is SIZE_T. Getting
+    # that wrong shifts every field by one slot -- which is how an earlier
+    # version of this struct read WorkingSetSize and called it the peak.
+    _fields_ = [("cb", ctypes.c_uint32), ("PageFaultCount", ctypes.c_uint32)] + [
         (name, ctypes.c_size_t) for name in (
-            "PageFaultCount", "PeakWorkingSetSize", "WorkingSetSize",
+            "PeakWorkingSetSize", "WorkingSetSize",
             "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
             "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
             "PagefileUsage", "PeakPagefileUsage")

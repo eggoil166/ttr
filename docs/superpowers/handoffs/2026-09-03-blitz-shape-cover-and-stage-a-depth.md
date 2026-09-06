@@ -487,7 +487,7 @@ recovery agent — the **bot path**, where `_LEGAL_LOCKS_CACHE` is deliberately
 never cleared. One short recovery evaluation at three caps, one process per cap
 so the peak is honest rather than cumulative:
 
-     cap  entries  peak MB  seconds  score
+     cap  entries   RSS MB  seconds  score
     2048      778     2313      127   7632
      256      256      803      128   7632
       32       32      125      130   7632
@@ -687,10 +687,11 @@ fingerprint left behind by the mask-key change, with every library `None`:
     seed=686087737 score=14468 level=5 pieces=80 frames=710 pc=0 streak=0 ...
     seed=550069346 score=36978 level=5 pieces=80 frames=714 pc=0 streak=0 ...
 
-**Identical field for field** to `scratch/default_regression_before.txt` --
-score, level, pieces, frames, PC count, streak and the per-source lock
-histogram. (That committed file is CRLF, against the repo's LF-only rule; the
-new one is LF and the comparison normalises.)
+**Byte-identical** to `scratch/default_regression_before.txt` -- score, level,
+pieces, frames, PC count, streak and the per-source lock histogram. (That file
+was committed with CRLF against the repo's LF-only rule, which is why the
+comparison originally had to normalise. It is repaired, so the two files now
+compare with a plain `diff`, and nothing else in the tree carries a CR.)
 
 ### The end-to-end rate through the wired runtime
 
@@ -730,6 +731,58 @@ the *opener* arm proportionally more, since it is the arm that would have
 needed those pieces to find a second PC by search. And 40 seeds puts roughly
 ±0.08 on a PCs/game figure. The direction and the conditional are solid; the
 third decimal of +0.425 is not.
+
+### Turning it on
+
+Two assignments and one loader call:
+
+```python
+from ttr.agent.blitz.opener_routes import (
+    load_leftover_route_libraries,
+    load_opener_route_libraries,
+)
+from ttr.agent.blitz.recovery import RecoveryConfig
+
+setup, completion = load_opener_route_libraries()
+stage_a, stage_b = load_leftover_route_libraries()
+config = RecoveryConfig(
+    opener_route_library=setup,
+    completion_route_library=completion,
+    chain_stage_a_library=stage_a,
+    chain_stage_b_library=stage_b,
+)
+```
+
+The chain needs the opener: its routes are keyed at bag phase 5, which is the
+board the opener's perfect clear makes. With the opener libraries absent that
+board never arrives and stage A is dead weight.
+
+### What it costs at startup
+
+Measured, one process per configuration so the resident set is not the sum of
+everything loaded before it (`scratch/probe_startup_cost.py`):
+
+    configuration      load        RSS      over baseline   routes
+    baseline (import)  0.00 s    24 MB              --           0
+    opener only        0.80 s   114 MB          +90 MB      37,148
+    chain only         1.44 s   205 MB         +181 MB      52,111
+    both               2.17 s   256 MB         +232 MB      89,259
+
+**Enabling the chain on top of the opener costs +1.4 seconds and +142 MB.**
+38 MB of JSON expands about five-fold in memory, which is roughly 3.5 KB a
+route.
+
+**That is the "a second and 300 MB" answer, not the "fifteen seconds and 2 GB"
+one, so it can ship on by default rather than behind a flag.** 1.4 s against a
+two-minute blitz game is about 1% of one game and none of the second; +31%
+score buys it many times over.
+
+**A lazy or on-demand load is not worth having**, with one exception. The cost
+is paid once per process, and the only configuration where 232 MB matters is
+many processes at once -- sixteen parallel benchmark workers would be 3.7 GB.
+The fix there is not laziness but sharing: load once and pass the same four
+library objects to every worker's config, which is what both loader docstrings
+already tell the caller to do.
 
 ## Concerns, in the order I would act on them
 
