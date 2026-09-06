@@ -733,13 +733,12 @@ third decimal of +0.425 is not.
 
 ## Concerns, in the order I would act on them
 
-1. **The libraries are complete but not wired in.** Nothing under `ttr/`
-   mentions the leftover library, so this is a build, not a deployment. What
-   remains before it can be one: decide where the runtime consults stage A (an
-   empty board at bag phase 5 with four leftovers), confirm the value ordering
-   puts it after the opener's own stage 1, and re-measure the default path.
-   **The depth-2 stage A that would have mis-played one landing in seven is
-   deleted**; what is committed is depth 3 throughout.
+1. **It is wired and opt-in, and nothing turns it on yet.** `RecoveryConfig`
+   defaults both chain fields to `None`, so the agent as configured today is
+   unchanged. Turning it on is one call to `load_leftover_route_libraries()`
+   and two assignments -- but that is a deployment decision, and it costs 38 MB
+   of JSON parsed at startup, which nobody has costed against the process that
+   will hold it.
 
 2. **The conversion figures are now swept, not screened**, so this concern is
    discharged -- but read Part 9 before trusting a 25-sample screen again. It
@@ -784,11 +783,11 @@ third decimal of +0.425 is not.
 
 | condition | result |
 |---|---|
-| `opener_pc_rate` unchanged | **yes**, and re-measured: 600 landings from 846 uniformly drawn bags = 0.7092 against 0.690618858654573, z = 1.17 |
-| default path inert | **by construction** — `git diff 5354e1f..HEAD` touches no file under `ttr/`, and nothing under `ttr/` mentions the leftover library at all |
+| `opener_pc_rate` unchanged | **yes, by construction**: the chain's routes are keyed at bag phases 5 and 2, the opener's at phase 1, so a lookup the opener answers cannot reach the chain. Also re-measured: 600 landings from 846 uniformly drawn bags = 0.7092 against 0.690618858654573, z = 1.17 |
+| default path inert | **yes, checked field for field**: with every library `None`, `probe_default_regression.py` reproduces the pre-change three-seed fingerprint exactly — score, level, pieces, frames, PC count, streak, per-source lock histogram |
 | value ordering | pass, `tests.test_blitz_opener_routes`, 224 tests |
 | cross-hold aliasing | pass, same module |
-| full suite | **489 tests, 1 failure + 1 error, both pre-existing and neither near this work**: `test_tui` cannot import `textual`, and `test_agent_package`'s sonic-tuck seed scores 8554 against an expected 8971. Run on an idle machine after the sweep, `py -3 run_tests.py --peak`: generator 68 / runtime 46 / opener 224 clean, and the "rest" chunk at **7,489 MB** confirming Part 9b |
+| full suite | **492 tests, 1 failure + 1 error, both pre-existing and neither near this work**: `test_tui` cannot import `textual`, and `test_agent_package`'s sonic-tuck seed scores 8554 against an expected 8971. Run on an idle machine after the wiring: generator 71 / runtime 46 / opener 224 clean, "rest" 151 with the pre-existing pair. The pre-wiring run peaked at **7,489 MB** on the "rest" chunk, confirming Part 9b |
 
 Use `py -3 run_tests.py`, not `py -3 -m unittest`. Run whole under load the
 suite reached 7.7 GB and **died silently, twice** — no traceback, no summary,
