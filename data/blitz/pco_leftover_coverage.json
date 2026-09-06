@@ -1,6 +1,17 @@
 {
   "schema": "ttr.blitz.pc_leftover_coverage.v1",
   "shapes": {
+    "1083372700160": {
+      "max_solve_s": 23.9,
+      "median_solve_s_max": 9.92,
+      "median_solve_s_min": 8.55,
+      "orderings_solved": 3090,
+      "orderings_tested": 5040,
+      "rate": 0.6130952380952381,
+      "seconds": 52480.4,
+      "shape": 1083372700160,
+      "slices": 4
+    },
     "1083372864256": {
       "max_solve_s": 20.1,
       "median_solve_s_max": 9.19,
@@ -104,5 +115,5 @@
   "stage_a": {
     "keys_solved": 7167
   },
-  "stage_b_routes": 38296
+  "stage_b_routes": 43368
 }
