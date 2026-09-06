@@ -12,6 +12,17 @@
       "shape": 1083372864256,
       "slices": 4
     },
+    "1083372929536": {
+      "max_solve_s": 24.9,
+      "median_solve_s_max": 11.76,
+      "median_solve_s_min": 10.84,
+      "orderings_solved": 4570,
+      "orderings_tested": 5040,
+      "rate": 0.9067460317460317,
+      "seconds": 62550.3,
+      "shape": 1083372929536,
+      "slices": 4
+    },
     "1083388837904": {
       "max_solve_s": 59038.7,
       "median_solve_s_max": 6.66,
@@ -93,5 +104,5 @@
   "stage_a": {
     "keys_solved": 7167
   },
-  "stage_b_routes": 37056
+  "stage_b_routes": 38296
 }
