@@ -12,6 +12,17 @@
       "shape": 1083372864256,
       "slices": 4
     },
+    "1083388837904": {
+      "max_solve_s": 59038.7,
+      "median_solve_s_max": 6.66,
+      "median_solve_s_min": 4.8,
+      "orderings_solved": 4120,
+      "orderings_tested": 5040,
+      "rate": 0.8174603174603174,
+      "seconds": 271420.7,
+      "shape": 1083388837904,
+      "slices": 4
+    },
     "1083389575680": {
       "max_solve_s": 28629.1,
       "median_solve_s_max": 12.57,
@@ -22,6 +33,17 @@
       "seconds": 495168.3,
       "shape": 1083389575680,
       "slices": 8
+    },
+    "1091450273824": {
+      "max_solve_s": 59040.1,
+      "median_solve_s_max": 3.62,
+      "median_solve_s_min": 3.15,
+      "orderings_solved": 1640,
+      "orderings_tested": 2520,
+      "rate": 0.6507936507936508,
+      "seconds": 129402.1,
+      "shape": 1091450273824,
+      "slices": 2
     },
     "1091978854528": {
       "max_solve_s": 27.6,
@@ -60,5 +82,5 @@
   "stage_a": {
     "keys_solved": 7167
   },
-  "stage_b_routes": 24722
+  "stage_b_routes": 30264
 }
