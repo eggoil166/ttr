@@ -312,3 +312,76 @@ class DeclaredDepthMissesOneBagHeadTest(unittest.TestCase):
                         _STAGE_A_PREVIEW_DEPTH, 3,
                         "the sweep must file these at the depth they honour",
                     )
+
+
+class ChainWiringTest(unittest.TestCase):
+    """The chain is opt-in, and it cannot reach a lookup the opener answers.
+
+    Two claims, and the second is the one the anchor rests on. With both chain
+    libraries ``None`` the policy is the policy it was; and when they are set,
+    the bag phase in the observation key keeps the four libraries in disjoint
+    parts of the key space, so consulting the chain cannot change which opener
+    route is committed or whether one is.
+    """
+
+    def test_the_config_defaults_to_no_chain(self) -> None:
+        from ttr.agent.blitz.recovery import RecoveryConfig
+
+        config = RecoveryConfig()
+        self.assertIsNone(config.chain_stage_a_library)
+        self.assertIsNone(config.chain_stage_b_library)
+
+    def test_a_library_keyed_to_another_phase_answers_nothing(self) -> None:
+        """The mechanism the partition relies on, on synthetic routes.
+
+        Cheap on purpose: the real libraries are 38 MB and the property is
+        about ``routes_for_board``, not about their contents. The committed
+        phases are checked against the artefacts in
+        ``scratch/probe_wired_chain.py``.
+        """
+        from ttr.agent.blitz.patterns import PcRoute, PcTransitionLibrary
+        from build_chain_routes import _stage_board
+
+        # Two empty boards that differ only in bag phase -- the opener's first
+        # board and the one the chain lands on.
+        opener_board = _stage_board("I", "J", "LOSTZ", 1, 0)
+        chain_board = _stage_board("I", "J", "LOSTZ", 5, 0)
+        chain_route = PcRoute(
+            name="chain-a",
+            targets=(),
+            start_observation=_route_observation(chain_board),
+            start_mask=0,
+        )
+        library = PcTransitionLibrary((chain_route,))
+        # It answers the board it was keyed to...
+        self.assertEqual(len(library.routes_for_board(chain_board)), 1)
+        # ...and says nothing about the opener's, which is the whole guarantee.
+        self.assertEqual(library.routes_for_board(opener_board), ())
+
+    def test_the_committed_stage_a_library_is_phase_five_throughout(self) -> None:
+        """And the opener's setup library is phase one throughout.
+
+        The disjointness above is only worth anything if the artefacts really
+        sit either side of it, so that is read off the committed files rather
+        than assumed. Stage A is 4 MB; stage B's 34 MB are left to the probe.
+        """
+        import pathlib
+
+        from ttr.agent.blitz.opener_routes import (
+            LEFTOVER_STAGE_A_ROUTE_PATH,
+            OPENER_SETUP_ROUTE_PATH,
+        )
+        from ttr.agent.blitz.patterns import load_pc_routes_json
+
+        for path, expected in (
+            (LEFTOVER_STAGE_A_ROUTE_PATH, 5),
+            (OPENER_SETUP_ROUTE_PATH, 1),
+        ):
+            if not pathlib.Path(path).exists():
+                self.skipTest(f"{path} not built")
+            phases = {
+                route.start_observation.next_queue_bag_index
+                for route in load_pc_routes_json(path)
+            }
+            with self.subTest(path=str(path)):
+                self.assertEqual(phases, {expected})

@@ -102,3 +102,37 @@ def load_chained_route_libraries(
         PcTransitionLibrary(setup.routes + bridges),
         PcTransitionLibrary(completion.routes + finishes),
     )
+
+
+# The 4 + 6 chain libraries: a second perfect clear built on the leftovers of
+# bag 2 and finished out of bag 3. Written by ``build_leftover_routes.py``.
+# Distinct from the OPENER_CHAIN_* paths above, which are the earlier
+# bridge/finish attempt those constants still name.
+LEFTOVER_STAGE_A_ROUTE_PATH = Path("data/blitz/pco_leftover_stage_a_routes.json")
+LEFTOVER_STAGE_B_ROUTE_PATH = Path("data/blitz/pco_leftover_stage_b_routes.json")
+LEFTOVER_COVERAGE_PATH = Path("data/blitz/pco_leftover_coverage.json")
+
+
+def load_leftover_route_libraries(
+    stage_a_path: str | Path | None = None,
+    stage_b_path: str | Path | None = None,
+) -> tuple[PcTransitionLibrary, PcTransitionLibrary]:
+    """The (stage A, stage B) chain libraries, loaded from disk.
+
+    Around 38 MB of JSON, dominated by stage B's 44,944 routes -- one per
+    (shape, bag-3 ordering) over eleven shapes. A caller sweeping seeds should
+    load once and share, as with the opener's.
+
+    Loaded together for the same reason the opener's two are: stage B is
+    reachable only from a residue stage A built, and stage A alone spends four
+    pieces per landing building a shape nothing finishes. That is worse than
+    leaving the chain off, because those four placements are chosen for the
+    shape rather than for the stack.
+    """
+    stage_a = load_pc_routes_json(
+        LEFTOVER_STAGE_A_ROUTE_PATH if stage_a_path is None else stage_a_path
+    )
+    stage_b = load_pc_routes_json(
+        LEFTOVER_STAGE_B_ROUTE_PATH if stage_b_path is None else stage_b_path
+    )
+    return PcTransitionLibrary(stage_a), PcTransitionLibrary(stage_b)

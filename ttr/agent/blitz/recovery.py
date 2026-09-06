@@ -123,6 +123,29 @@ class RecoveryConfig:
     # None = disabled, independently of opener_route_library: either stage can
     # run alone, and with both None nothing here changes.
     completion_route_library: "PcTransitionLibrary | None" = None
+    # The chain: a SECOND perfect clear, from the empty board the opener just
+    # made. Stage A places the four pieces bag 2 has left into a 16-cell
+    # residue; stage B finishes it with six of bag 3.
+    #
+    # These cannot disturb the opener, and the reason is structural rather than
+    # a matter of ordering. ``routes_for_board`` keys on the observation, which
+    # carries the bag phase, and the four libraries do not overlap in it:
+    #
+    #     opener setup       phase 1, mask 0          12,500 routes
+    #     chain stage A      phase 5, mask 0           7,167
+    #     opener completion  phase 1, three residues  24,648
+    #     chain stage B      phase 2, eleven shapes   44,944
+    #
+    # The two empty-board libraries are separated by phase (1 against 5) and
+    # the two residue libraries by phase AND by mask, disjointly. So a lookup
+    # that the opener answers cannot reach the chain and vice versa, whatever
+    # order they are consulted in -- which is why opener_pc_rate is unmoved by
+    # construction and not merely by measurement.
+    #
+    # None = disabled, independently of everything above. With both None no
+    # line below this changes behaviour, and no counter is charged.
+    chain_stage_a_library: "PcTransitionLibrary | None" = None
+    chain_stage_b_library: "PcTransitionLibrary | None" = None
 
 
 # Hook type aliases. score_state is the BlitzScoreState | None at decision time.
@@ -889,6 +912,27 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
         if coverage_gap:
             state.funnel.route_miss_setup += 1
         # Nothing committed; fall through to the existing search.
+    # Chain stage A: the same slot, one bag later. Consulted after the opener
+    # rather than before it only for readability -- the phase keys make them
+    # mutually exclusive, so the order cannot matter.
+    #
+    # No require_all_clear, for the reason a setup route does not use it
+    # either: stage A leaves a residue BY DESIGN, and "replays to empty" would
+    # reject exactly the routes that are correct. Its routes are mask-keyed and
+    # depth-3 keyed, so identity is already established by the lookup.
+    #
+    # A coverage gap here is charged to nothing. Stage 1's gap means "generate
+    # more openers"; the chain's means "this landing has no shape in the
+    # curated ten", which is a known 3.5% of landings and not a fault.
+    if at_empty and config.chain_stage_a_library is not None:
+        emitted, _coverage_gap = _commit_library_route(
+            board,
+            state,
+            config,
+            config.chain_stage_a_library,
+        )
+        if emitted is not None:
+            return emitted
     # Stage 2: the setup route has run out (exhausting drops it, so state.route
     # is None again) and the board now carries its residue with bag 2 finally
     # visible. Where that boundary falls is the setup route's own length and
@@ -903,7 +947,10 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
     if (
         not at_empty
         and state.route is None
-        and config.completion_route_library is not None
+        and (
+            config.completion_route_library is not None
+            or config.chain_stage_b_library is not None
+        )
     ):
         admit, refused_by_budget = _board_admits_completion_lookup(board, config)
         if refused_by_budget:
@@ -928,6 +975,23 @@ def _default_pc_hook(board, config: RecoveryConfig, state: _CommitmentState):
             # count would measure the stack, not the opener.
             state.funnel.route_miss_completion += 1
             state.completion_missed = True
+    # Chain stage B: the same gate and the same slot. Reached only when the
+    # completion library above committed nothing, which for a chain residue is
+    # every time -- its three masks and this one's eleven are disjoint sets.
+    #
+    # require_all_clear, as stage 2 uses it: stage B does empty the board, and
+    # the check costs nothing here because every route carries a start_mask and
+    # the mask short-circuits it.
+    if admit and config.chain_stage_b_library is not None:
+        emitted, _coverage_gap = _commit_library_route(
+            board,
+            state,
+            config,
+            config.chain_stage_b_library,
+            require_all_clear=True,
+        )
+        if emitted is not None:
+            return emitted
     if at_empty:
         choice = choose_rust_pc_lock(
             board,
