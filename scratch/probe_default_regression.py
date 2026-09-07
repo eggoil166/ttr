@@ -11,6 +11,12 @@ mask-key change (``scratch/default_regression_before.txt``), so the two are
 directly comparable and a regression anywhere between them shows up here.
 
     py -3 scratch/probe_default_regression.py [out-path]
+
+
+Comparing on Windows: this writes through a redirected stdout, which translates
+LF to CRLF, while the committed fingerprint is LF (this repo is LF-only). A
+plain `diff` then reports every line as changed when nothing has. Use
+`diff --strip-trailing-cr`, or compare on a platform that does not translate.
 """
 from __future__ import annotations
 

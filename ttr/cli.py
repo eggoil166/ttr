@@ -373,10 +373,14 @@ def _recovery_config_from_args(args: argparse.Namespace):
     configuration nobody touched. The recovery agent runs at its own handling
     profile until it is given a flag of its own.
     """
-    from .agent.blitz.opener_routes import load_opener_route_libraries
+    from .agent.blitz.opener_routes import (
+        load_leftover_route_libraries,
+        load_opener_route_libraries,
+    )
     from .agent.blitz.recovery import RecoveryConfig
 
     opener_library = completion_library = None
+    stage_a_library = stage_b_library = None
     if (
         args.blitz_opener_routes
         or args.blitz_opener_route_json
@@ -386,10 +390,20 @@ def _recovery_config_from_args(args: argparse.Namespace):
             args.blitz_opener_route_json,
             args.blitz_completion_route_json,
         )
+        # The chain rides with the opener rather than behind a switch of its
+        # own. Its stage-A routes are keyed at bag phase 5 -- the board the
+        # opener's perfect clear makes -- so it is unreachable without one, and
+        # loading it alone would spend four pieces a landing building a shape
+        # nothing finishes. Measured over forty seeds it is worth +0.425 perfect
+        # clears and +31% score, for +1.4s and +142 MB at startup.
+        if not args.blitz_no_chain:
+            stage_a_library, stage_b_library = load_leftover_route_libraries()
     return RecoveryConfig(
         allow_hold=not args.no_hold,
         opener_route_library=opener_library,
         completion_route_library=completion_library,
+        chain_stage_a_library=stage_a_library,
+        chain_stage_b_library=stage_b_library,
     )
 
 
@@ -3110,12 +3124,24 @@ def parse_args() -> argparse.Namespace:
         help="print one progress line per evaluated recovery seed",
     )
     parser.add_argument(
+        "--blitz-no-chain",
+        action="store_true",
+        help=(
+            "with --blitz-opener-routes, skip the 4+6 chain libraries that "
+            "build a second perfect clear from bag 2's leftovers. They load by "
+            "default and are worth +0.425 PCs and +31%% score over 40 seeds, "
+            "for +1.4s and +142 MB at startup; pass this to measure the opener "
+            "alone, or to keep startup lean when many processes each load a copy"
+        ),
+    )
+    parser.add_argument(
         "--blitz-opener-routes",
         action="store_true",
         help=(
             "load the committed PCO opener/completion route libraries from "
             "data/blitz and commit a pre-computed route at the empty board. "
-            "OFF by default; without it the recovery policy is unchanged"
+            "OFF by default; without it the recovery policy is unchanged. "
+            "Brings the chain libraries with it unless --blitz-no-chain"
         ),
     )
     parser.add_argument(
